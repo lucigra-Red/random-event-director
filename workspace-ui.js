@@ -4,6 +4,7 @@ import { PERSONAS, PERSONA_PREFERENCES_KEY, discussionPersona, normalizePersona 
 import { mountUpdateUI } from './update-ui.js';
 import { CURRENT_VERSION } from './updates.js';
 import { foldSettingsHelp } from './settings-layout.js';
+import { doupoCard, linked } from './doupo.js';
 
 const WORKSPACE_KEY = 'random_event_director_workspace_ui_v1';
 const WINDOW_SIZES = new Set(['small', 'medium', 'large']);
@@ -56,9 +57,42 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
     doc.body.append(storyIntro);
     const introRead = storyIntro.querySelector('[data-story-intro="read"]');
     const introStatus = storyIntro.querySelector('[data-story-intro-status]');
+    const invitation = doc.createElement('dialog');
+    invitation.className = 'red-doupo-invite';
+    invitation.setAttribute('aria-label','斗破剧情联动');
+    invitation.innerHTML = '<h3>开启斗破剧情模式？</h3><p>已识别《斗破苍穹》。初月将使用专属剧情索引，按本局进度筛选事件。切换会清空当前事件池和待用事件。</p><div><button type="button" data-choice="off">保持当前模式</button><button type="button" data-choice="on">开启斗破模式</button></div>';
+    doc.body.append(invitation);
+    const collabSwitch = doc.createElement('button');
+    collabSwitch.type = 'button'; collabSwitch.className = storySwitch.className;
+    storySwitch.after(collabSwitch);
+    let invitedOwner = null;
+    function invite(state) {
+        invitedOwner = state.owner;
+        if (!invitation.open) invitation.showModal();
+    }
+    function decide(choice) {
+        const state = director.state(), ctx = context();
+        if (!state || state.owner !== invitedOwner || !doupoCard(ctx) || director.busy) return;
+        invitation.close();
+        state.doupoChoice = choice;
+        if (choice === 'on') {
+            if (state.storyMode) director.update({storyMode:false, enabled:false});
+            director.update({storyMode:true, enabled:true});
+        } else director.save(ctx,state);
+        refresh();
+    }
+    invitation.addEventListener('click', e => { if (e.target.dataset.choice) decide(e.target.dataset.choice); });
+    invitation.addEventListener('cancel', e => { e.preventDefault(); decide('off'); });
+    collabSwitch.addEventListener('click', () => {
+        const state = director.state();
+        if (!state || director.busy || !doupoCard(context())) return;
+        if (linked(context(),state)) {
+            state.doupoChoice = 'off'; director.update({storyMode:false});
+        } else invite(state);
+    });
     function showStoryIntro() {
         const state = director.state();
-        if (disposed || !director.settingsState()?.storyMode || state?.storyIndex?.version === 2) return;
+        if (disposed || !director.settingsState()?.storyMode || linked(context(),state) || state?.storyIndex?.version === 2) return;
         introStatus.textContent = state ? '点击读取后才会调用副 AI；读取完成后再投掷剧情。' : '请先打开一个角色聊天，再读取关联世界书。';
         introRead.disabled = !state || director.busy || Boolean(director.fill);
         if (!storyIntro.open) { if (storyIntro.showModal) storyIntro.showModal(); else storyIntro.setAttribute('open', ''); }
@@ -167,8 +201,14 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
     function refresh() {
         const state = director.state(), disc = state?.discussion, currentOwner = state?.owner || null;
         const storyActive = Boolean(director.settingsState()?.storyMode);
+        const matched = Boolean(state && doupoCard(context()));
+        const inDoupo = linked(context(),state);
+        collabSwitch.hidden = !matched; collabSwitch.disabled = director.busy;
+        collabSwitch.textContent = inDoupo ? '退出斗破联动' : '斗破联动';
+        if (invitation.open && (!matched || invitedOwner !== currentOwner || director.busy)) invitation.close();
+        if (matched && !state.doupoChoice && !director.busy && !invitation.open) invite(state);
         for (const surface of [window, eventWindow, diceDock]) surface.classList.toggle('red-dusk', storyActive);
-        window.querySelector('[data-page="events"] .red-page-heading h2').textContent = storyActive ? '黄昏剧情' : '随机事件';
+        window.querySelector('[data-page="events"] .red-page-heading h2').textContent = inDoupo ? '斗破剧情' : storyActive ? '黄昏剧情' : '随机事件';
         window.querySelector('[data-page="events"] .red-page-heading p').textContent = storyActive ? '读懂世界，让一段故事慢慢展开。' : '一点意外，让故事自然往前走。';
         for (const control of [storySwitch, storyHeadSwitch]) {
             control.textContent = storyActive ? '剧情模式 ☀' : '随机模式 ☾';
@@ -300,7 +340,7 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
             const hint = episode ? `依据 ${episode.reference || episode.date || state.storyReferenceLabel || state.storyDate || '当前剧情'} · 已展开 ${episode.turns} 回合。继续主聊天，主AI会判断何时完成；不满意可重新投掷。`
                 : state?.storyHalted || state?.storyManual ? '点击下方投掷，开始一段新的剧情。' : '首次手动读取世界书后，准备相关资料并抽取剧情；主聊天仍由你发送。';
             get('event-trigger-label').textContent = '世界书剧情';
-            get('event-probability').textContent = state?.storyIndex?.version === 2 ? state.storyDate || state.storyReferenceLabel || '无日期时参考提示词' : '等待读取时间索引';
+            get('event-probability').textContent = inDoupo ? '斗破专属索引' : state?.storyIndex?.version === 2 ? state.storyDate || state.storyReferenceLabel || '无日期时参考提示词' : '等待读取时间索引';
             get('event-label').textContent = episode ? '黄昏剧情 · 持续推进' : '黄昏剧情 · 尚未开始';
             get('event-title').textContent = title; get('event-hint').textContent = hint;
             get('event-reveal').hidden = !episode; get('event-content').textContent = episode?.event.content || '';
@@ -466,6 +506,7 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         floatingDie.removeEventListener('click', throwDice); diceDock.remove();
         if (director.requestStoryReading === showStoryIntro) director.requestStoryReading = null;
         storyIntro.remove();
+        invitation.remove();
         diagnosticsUI.dispose();
         updateUI.dispose();
         observer?.disconnect(); menuButton.removeEventListener('click', fromMenu); menuButton.remove(); entry.removeEventListener('click', launch); entry.remove();

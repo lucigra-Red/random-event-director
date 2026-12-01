@@ -1,11 +1,22 @@
 import { chatIdentity } from './engine.js';
 import { CURRENT_VERSION } from './updates.js';
 
+export const bodyFailureMessages = Object.freeze({
+    'empty-body': '响应中没有正文。',
+    'no-model-content': '已读到响应，但未识别到模型正文。',
+    'api-error': '响应中包含 API 错误。',
+    'invalid-json': '调用方读取 JSON 时解析失败。',
+    'read-error': '读取响应正文时发生错误。',
+    cancelled: '响应正文读取已取消。',
+    unobservable: '诊断未能观察到正文读取结果。',
+});
+
 const detailKeys = new Set(['count', 'needed', 'characters', 'contextMessages', 'probability', 'roll', 'poolCount', 'interval', 'roundProgress',
     'guideCount', 'expectedCharacters', 'scannedCharacters', 'eventFound', 'storeReadable', 'storeMatches', 'assembledHook', 'requestHook', 'truncated',
     'forceInjection', 'eventPresent', 'changed', 'httpStatus', 'durationMs', 'requestNumber', 'notificationNumber', 'activeRequests', 'samePayloadCount',
     'helperAvailable', 'scriptListAvailable', 'scriptCount', 'scriptEnabled', 'scriptWindowPresent', 'helperActiveCalls']);
 const enumDetails = { generationType: ['normal', 'regenerate', 'swipe', 'continue', 'append', 'quiet', 'impersonate', 'unknown'],
+    bodyReason: Object.keys(bodyFailureMessages),
     connectionMode: ['current', 'independent'], injectionMode: ['user', 'system', 'force'],
     requestRole: ['foreground', 'background', 'secondary', 'unknown'],
     mainApi: ['openai', 'textgenerationwebui', 'kobold', 'koboldhorde', 'novel'],

@@ -23,7 +23,11 @@ export function mountDiagnosticsUI(host, diagnostics, doc = document) {
             meta.textContent = `${new Date(row.time).toLocaleTimeString()} · ${row.scope}${row.run ? ` · ${row.run}` : ''}`;
             title.textContent = `${labels[row.status] || '记录'} · ${row.stage}`; message.textContent = row.message;
             item.append(meta, title, message);
-            if (Object.keys(row.details).length) { const detail = doc.createElement('code'); detail.textContent = JSON.stringify(row.details); item.append(detail); }
+            const { sourcePlugins, ...details } = row.details;
+            if (Object.keys(details).length) { const detail = doc.createElement('code'); detail.textContent = JSON.stringify(details); item.append(detail); }
+            if (sourcePlugins && sourcePlugins !== '未知') {
+                const chain = doc.createElement('small'); chain.textContent = '调用链中出现（仅供定位） · ' + sourcePlugins; item.append(chain);
+            }
             list.append(item);
         }
         if (!rows.length) { const empty = doc.createElement('p'); empty.textContent = '暂无记录。请开启当前聊天的导演，准备事件，再正常发送一条消息。'; list.append(empty); }

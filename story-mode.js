@@ -2,6 +2,7 @@ import { choose, parseEvents, poolPrompt } from './engine.js';
 import { loadStoryEntries, parseStoryIndex, parseStoryJSON, materialMessage, promptMaterialMessage, storyPromptKey, completedStory, isTimeIndex } from './story-worldbook.js';
 import { currentStoryTime } from './story-time.js';
 import { generationLimit } from './request-limits.js';
+import { linked, doupoMaterials, unlocked, progressKey } from './doupo.js';
 
 export class StoryMode {
     constructor(director) { this.d = director; this.sources = new WeakMap(); }
@@ -11,6 +12,10 @@ export class StoryMode {
             && d.state()?.owner === s.owner && (s.enabled || allowPaused) && s.storyMode;
     }
     async materials(ctx, s, signal, suppliedPrompt = '') {
+        if (linked(ctx,s)) {
+            const m = await doupoMaterials(ctx,s,signal);
+            return {role:'user',content:JSON.stringify({斗破设定:m.setting,说明:'资料可能描述其他时期。结合本局正文，只使用当前成立的设定。'})};
+        }
         if (!isTimeIndex(s.storyIndex)) throw new Error('请手动读取世界书，建立完整时间索引');
         const entries = await loadStoryEntries(ctx, signal);
         signal?.throwIfAborted();
@@ -34,7 +39,8 @@ export class StoryMode {
         const d = this.d, ctx = d.context(), s = d.state(ctx);
         if (!s || !s.enabled && !indexOnly || !s.storyMode || d.disposed || d.busy || d.fill || d.discussion?.chatTask || d.discussion?.guideTask) return false;
         // First full-worldbook reading always requires an explicit read/rebuild action.
-        if (!isTimeIndex(s.storyIndex) && !rebuild) {
+        const collab = linked(ctx,s);
+        if (!collab && !isTimeIndex(s.storyIndex) && !rebuild) {
             if (manual) d.requestStoryReading?.();
             d.trace('剧情索引等待', 'skip', '首次使用需手动点击读取世界书，未发送副AI请求。', {}, s.owner, '');
             return false;
@@ -45,10 +51,10 @@ export class StoryMode {
             if (rebuild) throw new Error('请先结束当前剧情，再重建索引');
             return false;
         }
-        if (!manual && (s.refillStopped || s.storyManual && s.poolGenerated)) return false;
+        if (!manual && (s.refillStopped || s.storyManual && (s.poolGenerated || collab))) return false;
         const time = currentStoryTime(ctx);
-        if (!indexOnly && time && s.storyPoolDate !== time.text) { s.eventPool = []; s.poolGenerated = false; }
-        if (!replace && time && s.poolGenerated && s.eventPool.length && s.storyIndex) {
+        if (!collab && !indexOnly && time && s.storyPoolDate !== time.text) { s.eventPool = []; s.poolGenerated = false; }
+        if (!collab && !replace && time && s.poolGenerated && s.eventPool.length && s.storyIndex) {
             if (!s.storyManual || manual) return this.select(ctx, s);
             return true;
         }
@@ -68,6 +74,30 @@ export class StoryMode {
             } finally { limit.cleanup(); }
         };
         try {
+            if (collab) {
+                const m = await doupoMaterials(ctx,s,controller.signal);
+                if (!this.current(ctx,s,epoch,controller.signal,indexOnly)) return false;
+                if (indexOnly) return true;
+                if (!replace && s.storyPoolReferenceKey === m.key && s.eventPool.length && this.select(ctx,s)) return true;
+                const allowed = await unlocked(m,send);
+                const allowedIds = new Set(allowed.map(x => x.id));
+                const messages = poolPrompt(ctx,s,s.targetCount,s.useMainPromptContext ? await d.previewMainPrompt(ctx,s,controller.signal) : '');
+                const sources = allowed.map(x => ({id:x.id, title:x.title, 原著参考:m.plots[x.id-1].content.slice(0,2400)}));
+                messages.push({role:'user',content:JSON.stringify({已解锁节点:sources,设定:m.setting})},
+                    {role:'system',content:'斗破联动：只从上述已解锁节点引出数回合可展开的剧情。每项增加整数 nodeId。原著结局不可直接写成已发生。若无合适节点，以 nodeId 0 写本局眼前原创的小目标、打听消息或准备资源，不引入任何原著节点或跳过前置。不得把准备写成已经取得物品或完成门槛。沿用所选导演预设的风格，输出 events 数组。'});
+                const json = parseStoryJSON(await send(messages,Math.min(12000,Math.max(4000,s.targetCount*500))));
+                const rows = Array.isArray(json?.events) ? json.events.filter(x => x && (x.nodeId === 0 || allowedIds.has(x.nodeId))) : [];
+                const events = parseEvents(JSON.stringify({events:rows}),s.targetCount,d.makeId);
+                if (!this.current(ctx,s,epoch,controller.signal)) return false;
+                if (progressKey(ctx,s) !== m.key) throw new Error('本局正文已变化，请重新核对剧情前置');
+                for (const e of events) e.doupoNode = rows.find(row => typeof row.content === 'string' && row.content.trim() === e.content).nodeId;
+                s.storyPoolReferenceKey = m.key; s.storyReferenceLabel = '斗破 · 本局剧情'; s.storyPoolDate = '';
+                s.doupoAllowed = [...allowedIds];
+                s.eventPool = events; s.poolGenerated = true; s.eventPoolGenerationTurn = ctx.chat.length;
+                s.generationFailure = null; s.refillStopped = false;
+                d.trace('斗破前置核对','info',`就近核对 ${m.nearby.length} 个节点，放行 ${allowed.length} 个。`,{},s.owner,'');
+                return this.select(ctx,s);
+            }
             const entries = await loadStoryEntries(ctx, controller.signal);
             if (!entries.length) throw new Error('关联世界书没有可标注条目');
             this.sources.set(ctx.chatMetadata, entries);
@@ -119,6 +149,11 @@ export class StoryMode {
     }
     select(ctx, s) {
         if (s.storyEpisode || !s.eventPool.length) return false;
+        if (linked(ctx,s)) {
+            if (progressKey(ctx,s) !== s.storyPoolReferenceKey || !Array.isArray(s.doupoAllowed)) return false;
+            s.eventPool = s.eventPool.filter(e => e.doupoNode === 0 || s.doupoAllowed.includes(e.doupoNode));
+            if (!s.eventPool.length) return false;
+        }
         const event = choose(s.eventPool, this.d.rng);
         event.status = 'pending'; s.eventPool = s.eventPool.filter(e => e.id !== event.id);
         s.storyEpisode = { id: this.d.makeId(), event: { ...event }, date: s.storyPoolDate, reference: s.storyReferenceLabel, turns: 0 };
@@ -143,7 +178,7 @@ export class StoryMode {
         if (reroll) this.clear(ctx, s, '重新投掷，废弃当前剧情', false);
         if (s.storyEpisode) return true;
         const time = currentStoryTime(ctx);
-        if (time && s.eventPool.length && isTimeIndex(s.storyIndex) && s.storyPoolDate === time.text) return this.select(ctx, s);
+        if (!linked(ctx,s) && time && s.eventPool.length && isTimeIndex(s.storyIndex) && s.storyPoolDate === time.text) return this.select(ctx, s);
         return this.prepare({ manual: true, replace: Boolean(time) });
     }
     end() {

@@ -458,20 +458,20 @@
     #random_event_director_panel .red-setting-row { column-gap: 8px; }
 }
 /* The alternate plot mode has a warm dusk palette; host themes stay untouched. */
-#red_story_intro {
+:is(#red_story_intro, .red-doupo-invite) {
     position: fixed; inset: 0; margin: auto; width: min(360px, calc(100vw - 32px)); max-height: calc(100dvh - 32px);
     box-sizing: border-box; overflow: auto; padding: 20px; border: 1px solid #b78561; border-radius: 12px;
     background: linear-gradient(145deg, #493039, #28202d); color: #efdfd2; box-shadow: 0 16px 48px #0008;
     font: 14px/1.65 system-ui, sans-serif; text-align: left;
 }
-#red_story_intro::backdrop { background: #100c16a6; }
-#red_story_intro h3 { margin: 0 0 12px; color: #f6d4ae; font-size: 17px; }
-#red_story_intro p { margin: 10px 0; }
-#red_story_intro [data-story-intro-status] { color: #c9b1a7; font-size: 12px; }
-#red_story_intro > div { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
-#red_story_intro button { padding: 7px 12px; border: 1px solid #826055; border-radius: 7px; background: #48343b; color: #efd8c0; font: inherit; cursor: pointer; }
-#red_story_intro [data-story-intro="read"] { background: #80543b; border-color: #c49568; }
-#red_story_intro button:disabled { opacity: .5; cursor: default; }
+:is(#red_story_intro, .red-doupo-invite)::backdrop { background: #100c16a6; }
+:is(#red_story_intro, .red-doupo-invite) h3 { margin: 0 0 12px; color: #f6d4ae; font-size: 17px; }
+:is(#red_story_intro, .red-doupo-invite) p { margin: 10px 0; }
+:is(#red_story_intro, .red-doupo-invite) [data-story-intro-status] { color: #c9b1a7; font-size: 12px; }
+:is(#red_story_intro, .red-doupo-invite) > div { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+:is(#red_story_intro, .red-doupo-invite) button { padding: 7px 12px; border: 1px solid #826055; border-radius: 7px; background: #48343b; color: #efd8c0; font: inherit; cursor: pointer; }
+:is(#red_story_intro, .red-doupo-invite) [data-story-intro="read"] { background: #80543b; border-color: #c49568; }
+:is(#red_story_intro, .red-doupo-invite) button:disabled { opacity: .5; cursor: default; }
 #red_director_window.red-dusk, #red_director_event_window.red-dusk, #random_event_director_panel.red-dusk {
     --red-ink: #f4e7dc; --red-muted: #c3aba5; --red-gold: #efb77a; --red-line: #61454e;
     --SmartThemeBodyColor: #f4e7dc; --SmartThemeBorderColor: #61454e; --SmartThemeBlurTintColor: #2d2029;

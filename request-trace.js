@@ -1,6 +1,6 @@
 import { placeEventInMessages } from './outgoing-injection.js';
 import { stripOwnedInjection, requestGenerationType } from './request-isolation.js';
-import { inspectPrompt } from './diagnostics.js';
+import { inspectPrompt, bodyFailureMessages } from './diagnostics.js';
 
 const ownFolder = new URL('.', import.meta.url).pathname.split('/').filter(Boolean).at(-1);
 const ownFolders = new Set([ownFolder, 'random-event-director', 'random-event-director-special']);
@@ -55,20 +55,29 @@ function safeModel(value) {
 
 // Observe the body's existing consumer. No clone, parallel reader, or unbounded SSE buffer.
 export function observeResponse(response, finished) {
-    let ended = false, content = false, failed = !response.ok, tail = '', structuredRead = 0;
+    let ended = false, content = false, failed = !response.ok, received = false, tail = '', structuredRead = 0;
     const decoder = new TextDecoder();
-    const finish = ok => { if (ok && structuredRead) return; if (!ended) { ended = true; finished(ok && content && !failed); } };
+    const finish = (ok, reason) => {
+        if (ended || (ok && structuredRead)) return;
+        ended = true;
+        const complete = ok && content && !failed;
+        finished(complete, complete ? undefined : reason || (failed ? 'api-error' : received ? 'no-model-content' : 'empty-body'));
+    };
+    const readFailed = error => finish(false, error?.name === 'AbortError' ? 'cancelled'
+        : error?.name === 'SyntaxError' ? 'invalid-json' : 'read-error');
     const data = value => {
+        received = true;
         if (value?.error) failed = true;
-        const choices = value?.choices || [];
+        const choices = Array.isArray(value?.choices) ? value.choices : [];
         if (typeof value === 'string' && value.trim()) content = true;
         if (choices.some(c => c?.message?.content || c?.delta?.content || c?.text)
-            || value?.content || value?.token || value?.text || value?.results?.some(r => r?.text)) content = true;
+            || value?.content || value?.token || value?.text || (Array.isArray(value?.results) && value.results.some(r => r?.text))) content = true;
     };
     const chunk = value => {
         if (ended) return;
         const text = typeof value === 'string' ? value : value instanceof Uint8Array ? decoder.decode(value, { stream: true }) : '';
         if (!text) { if (value?.data) { try { data(JSON.parse(value.data)); } catch { /* Unknown SSE format. */ } } return; }
+        received = true;
         tail += text;
         let newline;
         while ((newline = tail.indexOf('\n')) >= 0) {
@@ -85,18 +94,18 @@ export function observeResponse(response, finished) {
         try { response[method] = function (...args) {
             structuredRead++;
             let result;
-            try { result = original.apply(this, args); } catch (error) { structuredRead--; finish(false); throw error; }
+            try { result = original.apply(this, args); } catch (error) { structuredRead--; readFailed(error); throw error; }
             result.then(value => {
                 structuredRead--;
                 if (method === 'json') data(value);
                 else { try { data(JSON.parse(value)); } catch { chunk(value); } }
                 finish(true);
-            }, () => { structuredRead--; finish(false); });
+            }, error => { structuredRead--; readFailed(error); });
             return result;
         }; } catch { /* Frozen response: leave normal consumption intact. */ }
     }
     const body = response.body;
-    if (!body) { finish(false); return response; }
+    if (!body) { finish(false, 'empty-body'); return response; }
     function watchReader(stream, inspect = true) {
         const getReader = stream?.getReader;
         if (typeof getReader !== 'function') return;
@@ -104,11 +113,11 @@ export function observeResponse(response, finished) {
         const reader = getReader.apply(this, args), read = reader.read, cancel = reader.cancel;
         reader.read = function (...values) {
             const result = read.apply(this, values);
-            result.then(row => { if (row.done) finish(true); else if (inspect) chunk(row.value); }, () => finish(false));
+            result.then(row => { if (row.done) finish(true); else if (inspect) chunk(row.value); }, readFailed);
             return result;
         };
-        if (cancel) reader.cancel = function (...values) { finish(false); return cancel.apply(this, values); };
-        reader.closed?.catch(() => finish(false));
+        if (cancel) reader.cancel = function (...values) { finish(false, 'cancelled'); return cancel.apply(this, values); };
+        reader.closed?.catch(readFailed);
         return reader;
         }; } catch { /* Read-only stream. */ }
     }
@@ -123,7 +132,7 @@ export function observeResponse(response, finished) {
         };
         if (typeof to === 'function') body.pipeTo = function (destination, options) {
             const result = through.call(this, observer(), options).pipeTo(destination, options);
-            result.catch(() => finish(false)); return result;
+            result.catch(readFailed); return result;
         };
     } catch { /* Unsupported pipeline: retain event rather than assume success. */ }
     return response;
@@ -242,21 +251,21 @@ export function installRequestTrace({ context, getEvent, record, helperTrace, on
         log('实际请求开始', 'info', '开始等待此请求的响应头；实际请求编号可与生成通知区分。', { ...details, activeRequests: active.size }, snapshot?.owner);
         try {
             const response = await forward(nextArgs);
-            log('实际请求响应', response.ok ? 'success' : 'warn', '已收到响应头；这不等于流式正文完成，也不代表模型遵循事件。',
+            log('实际请求响应', response.ok ? 'success' : 'warn', response.ok ? '已收到响应头，等待正文读取结果。' : '接口返回 HTTP ' + response.status + '，本次请求未成功。',
                 { ...details, httpStatus: response.status, durationMs: Math.max(0, now() - started), outcome: 'response' }, snapshot?.owner);
             if (!response.ok) { active.delete(requestId); transport('failed'); return response; }
-            const bodyFinished = ok => {
+            const bodyFinished = (ok, reason) => {
                 active.delete(requestId);
                 if (disposed) return;
                 log('实际请求正文完成', ok ? 'success' : 'warn', ok ? '调用方已读取完整模型响应。正文完成与宿主通知分别记录。'
-                    : '未确认有效正文完整返回；取消、错误或未知格式不会消费待用事件。',
-                    { ...details, durationMs: Math.max(0, now() - started), outcome: ok ? 'complete' : 'incomplete', activeRequests: active.size }, snapshot?.owner);
+                    : bodyFailureMessages[reason],
+                    { ...details, bodyReason: reason, httpStatus: response.status, durationMs: Math.max(0, now() - started), outcome: ok ? 'complete' : 'incomplete', activeRequests: active.size }, snapshot?.owner);
                 transport(ok ? 'complete' : 'failed');
             };
             try { return observeResponse(response, bodyFinished); }
-            catch { bodyFinished(false); return response; }
+            catch { bodyFinished(false, 'unobservable'); return response; }
         } catch (error) {
-            log('实际请求失败', 'error', '请求未获得正常响应；保留原异常交给调用方处理，日志不记录错误原文。',
+            log('实际请求失败', 'error', error?.name === 'AbortError' ? '收到响应头前，请求已取消。' : '收到响应头前，请求发生错误。',
                 { ...details, durationMs: Math.max(0, now() - started), outcome: error?.name === 'AbortError' ? 'aborted' : 'network-error' }, snapshot?.owner);
             active.delete(requestId); transport('failed'); throw error;
         }
