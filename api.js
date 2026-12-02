@@ -1,4 +1,4 @@
-import { apiBase, connectionConfig } from './connections.js';
+import { apiBase, connectionConfig, validateConnection } from './connections.js';
 import { nativePreset } from './headers.js';
 import { markSecondaryPayload } from './request-isolation.js';
 
@@ -45,7 +45,6 @@ function omitSampling(payload, enabled) {
 
 export async function requestModels(ctx, connection, signal, fetchImpl = globalThis.fetch) {
     const own = connectionConfig(connection);
-    if (own.mode !== 'independent') throw new Error('请先选择独立副 AI 连接');
     const endpoint = apiBase(own.endpoint);
     if (/\r|\n/.test(own.apiKey)) throw new Error('API 密钥不能包含换行');
     if (!ctx.getRequestHeaders) throw new Error('此酒馆版本缺少请求服务，请更新 SillyTavern');
@@ -79,7 +78,7 @@ export async function requestModels(ctx, connection, signal, fetchImpl = globalT
     }
 }
 
-export async function requestPool(ctx, messages, settings, signal, connection = { mode: 'current' }) {
+export async function requestPool(ctx, messages, settings, signal, connection = {}) {
     const maxTokens = Number.isInteger(settings.maxOutputTokens) ? Math.max(2200, Math.min(16000, settings.maxOutputTokens)) : 2200;
     const own = connectionConfig(connection);
     const send = (service, payload) => {
@@ -89,45 +88,23 @@ export async function requestPool(ctx, messages, settings, signal, connection = 
     };
     // Headers supply text through the caller's messages, never generation parameters.
     // Validate a selected native reference, but do not pass it to the host request converter.
+    validateConnection(own);
     nativePreset(settings.headerPreset, ctx);
-    if (own.mode === 'independent') {
-        const service = ctx.ChatCompletionService;
-        if (!service?.sendRequest) throw new Error('此酒馆版本缺少独立请求服务，请更新 SillyTavern');
-        const endpoint = apiBase(own.endpoint);
-        if (!own.model) throw new Error('请填写副 AI 模型 ID');
-        if (/\r|\n/.test(own.apiKey)) throw new Error('API 密钥不能包含换行');
-        // Start with a fresh payload. Never inherit another connection's credentials, URL, body or headers.
-        const payload = { chat_completion_source: 'custom', custom_url: endpoint,
-            custom_include_headers: JSON.stringify({ Authorization: own.apiKey ? `Bearer ${own.apiKey}` : '' }),
-            custom_prompt_post_processing: '', model: own.model, messages, stream: false, max_tokens: maxTokens, n: 1, temperature: 0.8 };
-        signal.throwIfAborted();
-        try { return (await send(service, payload)).content; }
-        catch (e) {
-            const message = String(e?.message || '副 AI 请求失败');
-            throw new Error(own.apiKey ? message.replaceAll(own.apiKey, '[已隐藏]') : message);
-        }
+    const service = ctx.ChatCompletionService;
+    if (!service?.sendRequest) throw new Error('此酒馆版本缺少独立请求服务，请更新 SillyTavern');
+    const endpoint = apiBase(own.endpoint);
+    if (/\r|\n/.test(own.apiKey)) throw new Error('API 密钥不能包含换行');
+    // Start with a fresh payload. Never inherit another connection's credentials, URL, body or headers.
+    const payload = { chat_completion_source: 'custom', custom_url: endpoint,
+        custom_include_headers: JSON.stringify({ Authorization: own.apiKey ? `Bearer ${own.apiKey}` : '' }),
+        custom_prompt_post_processing: '', model: own.model, messages, stream: false, max_tokens: maxTokens, n: 1, temperature: 0.8 };
+    signal.throwIfAborted();
+    try { return (await send(service, payload)).content; }
+    catch (e) {
+        const message = String(e?.message || '副 AI 请求失败');
+        throw new Error(own.apiKey ? message.replaceAll(own.apiKey, '[已隐藏]') : message);
     }
-    if (ctx.onlineStatus === 'no_connection') throw new Error('请先连接酒馆 API');
-    if (!settings.useCurrentModel && !settings.model.trim()) throw new Error('请选择或填写副 AI 模型 ID');
-    const overrides = { stream: false, max_tokens: maxTokens, n: 1, temperature: 0.8 };
-    if (!settings.useCurrentModel) overrides.model = settings.model.trim();
-    if (ctx.mainApi === 'openai') {
-        const service = ctx.ChatCompletionService;
-        if (!service?.presetToGeneratePayload || !service?.sendRequest) throw new Error('此酒馆版本缺少 ChatCompletionService；请更新标准 SillyTavern');
-        const payload = await service.presetToGeneratePayload({}, {}, { ...overrides, messages });
-        signal.throwIfAborted();
-        const result = await send(service, payload);
-        return result.content;
-    }
-    if (ctx.mainApi === 'textgenerationwebui') {
-        const service = ctx.TextCompletionService;
-        if (!service?.presetToGeneratePayload || !service?.sendRequest) throw new Error('此酒馆版本缺少 TextCompletionService');
-        const prompt = messages.map(m => `${m.role.toUpperCase()}:\n${m.content}`).join('\n\n') + '\n\nASSISTANT:\n';
-        const payload = await service.presetToGeneratePayload({}, {}, { ...overrides, prompt });
-        signal.throwIfAborted();
-        return (await send(service, payload)).content;
-    }
-    throw new Error('V0.1 副 AI 支持酒馆 Chat Completion 和 Text Completion 连接；当前 API 暂不支持');
+
 }
 export function completionPresets(ctx, api = ctx.mainApi) {
     const names = ctx.getPresetManager?.(api)?.getPresetList?.()?.preset_names;

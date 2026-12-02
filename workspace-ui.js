@@ -1,3 +1,5 @@
+import { setupTour } from './setup-tour.js';
+import { missingConnectionField } from './connections.js';
 import { mountDiagnosticsUI } from './diagnostics-ui.js';
 import { makeDraggable, placeWidget, visibleViewport } from './window-placement.js';
 import { PERSONAS, PERSONA_PREFERENCES_KEY, discussionPersona, normalizePersona } from './personas.js';
@@ -37,7 +39,7 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         <article class="red-event-card"><div class="red-event-card-label"><span aria-hidden="true">☾</span><span data-window-role="event-label"></span></div><h3 data-window-role="event-title"></h3><p data-window-role="event-hint"></p><details data-window-role="event-reveal" hidden><summary>查看事件内容（可能剧透）</summary><p data-window-role="event-content"></p></details><button type="button" data-window="confirm-event" hidden>确认并推进</button></article>
         <p class="red-event-notice" data-window-role="event-notice" role="status"></p><small class="red-event-footnote">点击骰子自动开启当前聊天并抽取一个事件；继续主聊天时生效，不会自动发送消息。</small>
         <div class="red-event-recent"><small>最近触发</small><span data-window-role="event-recent"></span></div><button type="button" class="red-text-button" data-view="settings">调整概率、上下文与预设 →</button>
-      </div><div class="red-pool-view" data-page="pool" hidden><div class="red-page-heading"><span class="red-eyebrow">当前聊天 · 可能剧透</span><h2>完整事件池</h2><p data-window-role="pool-count"></p></div><div class="red-window-actions"><button type="button" data-window="regenerate-pool">重新生成</button></div><p class="red-help">重新生成会废弃普通候选池并重新生成，已抽取事件保留。</p><p class="red-event-notice" data-window-role="pool-notice" role="status"></p><div data-window-role="pool-list"></div><button type="button" data-view="events">返回随机事件</button></div><div class="red-settings-view" data-page="settings" hidden><div class="red-page-heading"><span class="red-eyebrow">让初月更懂你的故事</span><h2>导演设置</h2></div><p class="red-settings-intro">配置副 AI、预设与随机事件。API 连接和预设库可共用，当前聊天的选择独立保存。</p></div><div class="red-diagnostics-view" data-page="logs" hidden></div>`;
+      </div><div class="red-pool-view" data-page="pool" hidden><div class="red-page-heading"><span class="red-eyebrow">当前聊天 · 可能剧透</span><h2>完整事件池</h2><p data-window-role="pool-count"></p></div><div class="red-window-actions"><button type="button" data-window="regenerate-pool">重新生成</button></div><p class="red-help">重新生成会废弃普通候选池并重新生成，已抽取事件保留。</p><p class="red-event-notice" data-window-role="pool-notice" role="status"></p><div data-window-role="pool-list"></div><button type="button" data-view="events">返回随机事件</button></div><div class="red-settings-view" data-page="settings" hidden><div class="red-page-heading"><span class="red-eyebrow">让初月更懂你的故事</span><h2>导演设置</h2><button type="button" class="menu_button" data-tour-start>新手引导</button></div><p class="red-settings-intro">配置副 AI、预设与随机事件。API 连接和预设库可共用，当前聊天的选择独立保存。</p></div><div class="red-diagnostics-view" data-page="logs" hidden></div>`;
     const diceDock = doc.createElement('div'); diceDock.id = 'red_director_dice_dock';
     diceDock.innerHTML = `<aside class="red-major-status" data-major-card hidden aria-label="当前重大事件"><small>重大事件</small><strong data-major-role="title"></strong><span data-major-role="turns" aria-live="polite"></span><button type="button" data-major-action="end">结束重大事件</button></aside><button type="button" class="red-floating-die" aria-label="投掷十面骰，启用一个事件">${D10}</button><span class="red-dice-feedback" role="status" aria-live="polite"></span>`;
     const eventWindow = doc.createElement('section'); eventWindow.id = 'red_director_event_window'; eventWindow.hidden = true;
@@ -159,15 +161,26 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         }
     }
     setSize(context().extensionSettings?.[WORKSPACE_KEY]?.size || 'medium');
-    function view(name) {
+    const tour = setupTour(settings, director, context, window.querySelector('[data-tour-start]'), name => view(name, true));
+    function view(name, guided = false) {
+        if (!guided) tour.stop();
         page = name;
         for (const panel of window.querySelectorAll('[data-page]')) panel.hidden = panel.dataset.page !== page;
         for (const tab of window.querySelectorAll('.red-tabs [data-view]')) tab.setAttribute('aria-pressed', String(tab.dataset.view === page));
         if (page === 'logs') diagnosticsUI.refresh();
     }
     function open(name = 'chat') {
+        const missing = missingConnectionField(director.connection?.read());
+        const autoGuide = name !== 'logs' && tour.firstUse();
+        if ((missing || autoGuide) && name !== 'logs') name = 'settings';
         if (name === 'chat' && !director.state()) name = 'settings';
         lastFocus = doc.activeElement; window.hidden = false; view(name); refresh(); placeWidget(window);
+        if (missing && name === 'settings') {
+            const panel = settings.querySelector('.red-connection'); panel.open = true;
+            const target = missing === 'save' ? panel.querySelector('[data-connection-action="save"]') : panel.querySelector('[data-connection="' + missing + '"]');
+            target.scrollIntoView({block:'nearest'}); target.focus({preventScroll:true});
+        }
+        if (autoGuide) tour.start();
         updateUI.opened();
         if (name === 'chat' && !doc.defaultView.matchMedia('(pointer: coarse)').matches) input.focus();
     }
@@ -412,7 +425,7 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         notice = '';
         try {
             const proposal = director.state()?.discussion.proposal;
-            if (action === 'close') { window.hidden = true; lastFocus?.focus?.(); }
+            if (action === 'close') { tour.stop(); window.hidden = true; lastFocus?.focus?.(); }
             else if (action === 'maximize') {
                 window.classList.toggle('red-maximized'); const maximized = window.classList.contains('red-maximized');
                 for (const property of ['width', 'height']) window.style.removeProperty(property);
@@ -435,7 +448,11 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); void send(); }
     };
     const launch = event => { const target = event.target.closest('[data-launch]'); if (target) open(target.dataset.launch); };
-    const throwDice = () => { if (eventWindow.hidden) showEvent(); else eventWindow.hidden = true; };
+    const throwDice = () => {
+        if (eventWindow.hidden && tour.firstUse()) open('settings');
+        else if (eventWindow.hidden) showEvent();
+        else eventWindow.hidden = true;
+    };
     const change = event => {
         try {
             if (event.target === get('enable-events')) director.update({ enabled: event.target.checked });
@@ -463,6 +480,7 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
             catch (e) { eventNotice = e.message; }
             refresh();
         }
+        else if (['roll','retry'].includes(action) && missingConnectionField(director.connection?.read())) { eventWindow.hidden = true; open('settings'); }
         else if (action === 'roll') void eventAction(director.state()?.pendingEvent || director.state()?.storyEpisode ? 'reroll' : 'roll');
         else if (action === 'retry') void eventAction('retry');
         else if (action === 'confirm-event') void eventAction('confirm-event');
@@ -471,6 +489,9 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
     };
     const miniChange = event => {
         if (event.target !== mini('enabled')) return;
+        if (event.target.checked && missingConnectionField(director.connection?.read())) {
+            event.target.checked = false; eventWindow.hidden = true; open('settings'); return;
+        }
         try {
             director.update({ enabled: event.target.checked }); eventNotice = event.target.checked ? '' : '随机事件已暂停';
         }
@@ -505,7 +526,7 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         eventWindow.removeEventListener('change', miniChange);
         floatingDie.removeEventListener('click', throwDice); diceDock.remove();
         if (director.requestStoryReading === showStoryIntro) director.requestStoryReading = null;
-        storyIntro.remove();
+        tour.dispose(); storyIntro.remove();
         invitation.remove();
         diagnosticsUI.dispose();
         updateUI.dispose();

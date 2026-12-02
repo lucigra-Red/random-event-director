@@ -118,9 +118,8 @@ export function headerFromNative(raw, name = '导入的头部预设', characterI
     return normalizeHeader({ name, messages, generation });
 }
 export function headerMessages(raw, ctx) {
-    const active = activeHeader(raw);
-    const messages = active?.builtinHeader ? [{ role: 'system', content: BUILTIN_HEADER_TEXT }]
-        : active?.nativePresetName ? nativeMessages(nativePreset(active, ctx), ctx.characterId) : active?.messages || [];
+    const name = raw?.nativePresetName || ctx.getPresetManager?.('openai')?.getSelectedPresetName?.();
+    const messages = name ? nativeMessages(nativePreset(nativeHeaderReference(name), ctx), ctx.characterId) : [];
     return messages.map(m => ({ ...m, content: ctx.substituteParams ? ctx.substituteParams(m.content)
         : m.content.replace(/\{\{\s*(char|user)\s*\}\}/g, (_, token) => String(token === 'char' ? ctx.name2 || '' : ctx.name1 || '')) }));
 }

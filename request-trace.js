@@ -139,7 +139,7 @@ export function observeResponse(response, finished) {
 }
 
 export function installRequestTrace({ context, getEvent, record, helperTrace, onTransport = () => {}, blockRequest = () => null,
-    previewing = () => false, host = globalThis, now = Date.now }) {
+    previewing = () => false, beforePreviewEvent = () => {}, host = globalThis, now = Date.now }) {
     let disposed = false, sequence = 0, notification = 0;
     const active = new Set(), fingerprints = new Map(), secondarySignals = new WeakSet();
     const salt = globalThis.crypto?.randomUUID?.() || `${Math.random()}-${now()}`;
@@ -153,6 +153,7 @@ export function installRequestTrace({ context, getEvent, record, helperTrace, on
     const snapshotEvent = () => { try { return getEvent(); } catch { return null; } };
     const helperEvidence = stack => { try { return helperTrace?.evidence(stack) || {}; } catch { return {}; } };
     function wrappedEmit(name, ...args) {
+        if (!disposed && previewing()) beforePreviewEvent(name, args[0]);
         let helper = {};
         if (!disposed) { try { helper = helperTrace?.onEvent(name, args) || {}; } catch { /* Optional helper. */ } }
         if (!disposed && watched.has(name)) {
@@ -186,7 +187,7 @@ export function installRequestTrace({ context, getEvent, record, helperTrace, on
         if (disposed || !route || method !== 'POST') return forward([input, init]);
         if (previewing()) {
             let previewPayload;
-            try { previewPayload = JSON.parse(typeof init?.body === 'string' ? init.body : isRequest ? await input.clone().text() : 'null'); } catch { /* Unknown native body still must not escape the preview. */ }
+            try { previewPayload = JSON.parse(typeof init?.body === 'string' ? init.body : isRequest ? await input.clone().text() : 'null'); } catch { /* Only marked native JSON requests belong to the preview. */ }
             const signal = init?.signal ?? (isRequest ? input.signal : null);
             const blocked = blockRequest({ route, payload: previewPayload, secondary: signal && secondarySignals.has(signal) });
             if (blocked) {

@@ -58,6 +58,7 @@ export function install(host = globalThis.SillyTavern, doc = globalThis.document
     const helperTrace = installTavernHelperTrace({ context, doc, record: (...args) => director.trace(...args) });
     diagnostics.refreshScripts = () => helperTrace.query();
     requestTrace = installRequestTrace({ context, helperTrace, previewing: () => Boolean(promptPreview.task),
+        beforePreviewEvent: (event, payload) => promptPreview.markSettings(event, payload),
         blockRequest: details => promptPreview.blockRequest(details), getEvent: () => {
         if (promptPreview.task) return null;
         const state = director.state(), run = director.run;
@@ -70,7 +71,7 @@ export function install(host = globalThis.SillyTavern, doc = globalThis.document
         if (!events[name]) return;
         const guarded = (...args) => {
             if (promptPreview.task) {
-                promptPreview.capture(name, args[0]);
+                if (name === 'GENERATE_AFTER_DATA') promptPreview.markAssembled(args[0], args[1]);
                 if (name === 'GENERATION_STARTED' && (promptPreview.start(args[1], args[2]) || promptPreview.task.started)) return;
                 if (['GENERATION_STOPPED', 'GENERATION_ENDED', 'MESSAGE_RECEIVED'].includes(name)) return;
             }
@@ -210,12 +211,16 @@ export function install(host = globalThis.SillyTavern, doc = globalThis.document
     rearmOutgoing();
     refreshUI();
     function dispose() {
-        promptPreview.cancel();
-        requestTrace.dispose();
+        const previewDone = promptPreview.cancel();
+        const releaseTransport = () => {
+            requestTrace.dispose();
+            for (const [name, handler] of bindings) bus.removeListener(name, handler);
+        };
+        if (previewDone) void previewDone.then(releaseTransport, releaseTransport);
+        else releaseTransport();
         helperTrace.dispose();
         doc.removeEventListener?.('click', userStop, true);
         director.dispose(); ui?.dispose();
-        for (const [name, handler] of bindings) bus.removeListener(name, handler);
         if (globalThis.randomEventDirectorInterceptor === interceptor) delete globalThis.randomEventDirectorInterceptor;
         globalThis.removeEventListener?.('pagehide', dispose);
         if (globalThis[INSTANCE_KEY]?.director === director) delete globalThis[INSTANCE_KEY];

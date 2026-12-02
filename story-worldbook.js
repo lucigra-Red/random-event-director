@@ -77,8 +77,6 @@ export function parseStoryIndex(text, entries) {
 }
 export function storyMaterials(entries, index, time) {
     if (!isTimeIndex(index)) throw new Error('旧阶段索引需要重新读取世界书，建立时间索引');
-    if (!index?.keys || index.keys.length !== entries.length || entries.some((e, i) => e.key !== index.keys[i]))
-        throw new Error('关联世界书条目结构已改变，请点击“重建剧情索引”');
     if (!time) throw new Error('未读到正文中明确的当前日期，请确认完整回复的时间栏包含年月日');
     const common = index.t.filter(row => row.length === 2 && row[1] === 0);
     const timed = index.t.filter(row => !(row.length === 2 && [0, -1].includes(row[1]))).map(row => {
@@ -91,8 +89,8 @@ export function storyMaterials(entries, index, time) {
     const past = nearby.filter(e => e.end.timestamp < time.timestamp).sort((a, b) => a.distance - b.distance)[0]?.end.timestamp;
     const selected = timed.filter(e => e.distance === 0 || e.start.timestamp === future || e.end.timestamp === past);
     if (!selected.length) throw new Error('世界书没有可用的剧情日期标注，请检查时间索引后重新读取');
-    return [...common, ...selected.map(e => e.row)].map(row => ({ ...entries[row[0]], time: row.slice(1) }))
-        .filter(e => e.content.trim() && !e.controlOnly);
+    return [...common, ...selected.map(e => e.row)].map(row => ({ ...entries.find(e => e.id === row[0]), time: row.slice(1) }))
+        .filter(e => e.content?.trim() && !e.controlOnly);
 }
 export function materialMessage(entries, index, time) {
     const selected = storyMaterials(entries, index, time);
@@ -101,8 +99,7 @@ export function materialMessage(entries, index, time) {
         worldbook: selected.map(({ id, book, title, disabled, ejs, time, content }) => ({ id, book, title, disabled, ejs, time, content })) }) };
 }
 export function promptMaterialMessage(entries, index, prompt, included = false) {
-    if (!isTimeIndex(index) || index.keys.length !== entries.length || entries.some((e, i) => e.key !== index.keys[i]))
-        throw new Error('关联世界书条目结构已改变，请重新读取世界书');
+    if (!isTimeIndex(index)) throw new Error('请先建立时间索引');
     if (typeof prompt !== 'string' || !prompt.trim()) throw new Error('正文没有日期，且未取得当前提示词中的剧情资料，请稍后重试');
     const common = new Set(index.t.filter(row => row.length === 2 && row[1] === 0).map(row => row[0]));
     // Rendered prompt text is the source of truth, including worldbooks expanded by EJS.

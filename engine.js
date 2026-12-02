@@ -1,13 +1,15 @@
 export const KEY = 'random_event_director_v1';
 export const DEFAULTS = Object.freeze({ enabled: false, triggerProbability: 25, fixedRoundEnabled: false, fixedRoundInterval: 5, targetCount: 10,
     refillThreshold: 2, expiryTurns: 10, majorEventTurns: 5, diceMode: 'pool', storyMode: false, storyManual: false, progressionMode: false, progressionCycles: 5, contextMessages: 16, contextChars: 24000, includeHiddenMessages: false, useMainPromptContext: false, hideDice: false,
-    timeoutSeconds: 45, unlimitedGenerationTime: true, useCurrentModel: true, outgoingInjection: true, injectionMode: 'user', forceInjection: false, model: '', worldNotes: '', directorPreset: null, headerPreset: Object.freeze(builtinHeaderReference()) });
+    timeoutSeconds: 45, unlimitedGenerationTime: true, useCurrentModel: true, outgoingInjection: true, injectionMode: 'force', forceInjection: true, model: '', worldNotes: '', directorPreset: null, headerPreset: null });
 const REPLAY = new Set(['regenerate', 'swipe', 'continue', 'append']);
 const ALLOWED = new Set(['normal', 'regenerate', 'swipe', 'continue', 'append']);
 const clamp = (value, fallback, min, max) => Number.isFinite(Number(value))
     ? Math.min(max, Math.max(min, Math.round(Number(value)))) : fallback;
 export function config(raw = {}) {
-    return { enabled: raw.enabled === true,
+    const migrated = raw.setupVersion === 1;
+    const injectionMode = migrated && ['user', 'system', 'force'].includes(raw.injectionMode) ? raw.injectionMode : 'force';
+    return { setupVersion: 1, enabled: raw.enabled === true,
         triggerProbability: clamp(raw.triggerProbability, 25, 0, 100),
         fixedRoundEnabled: raw.fixedRoundEnabled === true,
         fixedRoundInterval: clamp(raw.fixedRoundInterval, 5, 1, 100),
@@ -23,13 +25,12 @@ export function config(raw = {}) {
         useMainPromptContext: raw.useMainPromptContext === true,
         hideDice: raw.hideDice === true,
         timeoutSeconds: clamp(raw.timeoutSeconds, 45, 5, 600),
-        unlimitedGenerationTime: raw.unlimitedGenerationTime !== false,
+        unlimitedGenerationTime: !migrated || raw.unlimitedGenerationTime !== false,
         useCurrentModel: raw.useCurrentModel !== false, model: String(raw.model || '').slice(0, 200),
         outgoingInjection: raw.outgoingInjection !== false,
-        injectionMode: ['user', 'system', 'force'].includes(raw.injectionMode) ? raw.injectionMode : 'user',
-        forceInjection: raw.injectionMode === 'force',
+        injectionMode, forceInjection: injectionMode === 'force',
         worldNotes: String(raw.worldNotes || '').slice(0, 12000), directorPreset: activePreset(raw.directorPreset),
-        headerPreset: raw.headerPreset === undefined ? builtinHeaderReference() : activeHeader(raw.headerPreset) };
+        headerPreset: raw.headerPreset?.nativePresetName ? activeHeader(raw.headerPreset) : null };
 }
 export function randomInt(max, cryptoApi = globalThis.crypto) {
     if (!Number.isSafeInteger(max) || max < 1 || max > 2 ** 32) throw new Error('Invalid random range');
@@ -181,7 +182,7 @@ export class Director {
     }
     saveDefaults(values, ctx = this.context()) {
         if (!ctx.extensionSettings) throw new Error('酒馆扩展设置不可用，暂时无法保存默认设置');
-        const next = config({ ...ctx.extensionSettings[DEFAULT_SETTINGS_KEY], ...values });
+        const next = config({ ...config(ctx.extensionSettings[DEFAULT_SETTINGS_KEY]), ...values });
         ctx.extensionSettings[DEFAULT_SETTINGS_KEY] = next;
         try { Promise.resolve(ctx.saveSettingsDebounced?.()).catch(e => this.log('[随机事件导演] 默认设置保存失败', e)); }
         catch (e) { this.log('[随机事件导演] 默认设置保存失败', e); }
@@ -966,7 +967,7 @@ export class Director {
     dispose() { this.disposed = true; this.runAbortCleanup?.(); this.runAbortCleanup = null; this.discussion?.cancel(); this.cancelFill(); this.clear(); this.run = null; this.mainPromptSnapshots = new WeakMap(); }
 }
 import { activePreset, generatorText, injectionText, normalizePreset, STORY_PRESET, DEFAULT_PRESET } from './presets.js';
-import { activeHeader, normalizeHeader, headerMessages, builtinHeaderReference } from './headers.js';
+import { activeHeader, normalizeHeader, headerMessages } from './headers.js';
 import { discussionState } from './discussion-state.js';
 import { PERSONA_PREFERENCES_KEY } from './personas.js';
 import { majorPoolInstruction, majorInjection, majorTurnEvent } from './major-events.js';

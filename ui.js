@@ -11,6 +11,7 @@ export function mountUI(director, context, doc = document) {
     root.innerHTML = `<summary>随机事件导演 <small>V${CURRENT_VERSION}</small></summary>
       <div class="red-body">
       <p class="red-help" data-role="settings-scope"></p>
+      <div data-role="connection-host"></div>
       <section class="red-settings-section" data-role="story-settings" hidden><h3>黄昏 · 剧情模式</h3><div class="red-settings-content">
         <p class="red-help" data-role="story-index-status"></p>
         <div class="red-setting-row"><label><input type="checkbox" data-setting="storyManual"> 取消自动投掷</label>
@@ -57,12 +58,7 @@ export function mountUI(director, context, doc = document) {
         <div class="red-setting-row red-setting-wide"><label><input type="checkbox" data-setting="outgoingInjection"> 增强事件注入</label>
         ${settingHelp('增强事件注入', '<p>用于前两种注入方式：发送前补回缺失的本轮事件、整理重复副本，保留其他插件的内容。遇到特殊预设不兼容时可关闭。</p><p>强制方式始终补写事件，不受此开关影响。</p>')}</div>
       </div></details>
-      <div data-role="connection-host"></div>
-      <div data-role="current-model" class="red-current-model"><div class="red-setting-row"><label><input type="checkbox" data-setting="useCurrentModel"> 沿用主 API 的当前模型</label>
-      ${settingHelp('沿用主 API 的当前模型', '<p>已使用主 API 的连接；取消勾选可在同一 API 下指定其他模型，无需填写独立 API 地址与密钥。</p>')}</div>
-      <label class="red-column">副 AI 模型<input class="text_pole" data-setting="model" list="red-models" placeholder="选择已有模型或填写同一 API 下的模型 ID"></label>
-      <datalist id="red-models"></datalist>
-      </div>
+
       <div data-role="header-host"></div>
       <div data-role="preset-host"></div>
       <details><summary>补充世界观（可选）</summary><textarea class="text_pole" rows="4" data-setting="worldNotes" placeholder="副 AI 自动读取角色描述、人格、场景和近期对话。关键世界书设定可在此补充。"></textarea></details>
@@ -74,7 +70,6 @@ export function mountUI(director, context, doc = document) {
       </div>`;
     host.append(root);
     const connectionUI = mountConnectionUI(root.querySelector('[data-role="connection-host"]'), director, doc);
-    root.querySelector('[data-connection-role="own"]').after(root.querySelector('[data-role="current-model"]'));
     const headerUI = mountHeaderUI(root.querySelector('[data-role="header-host"]'), director, context, doc);
     const presetUI = mountPresetUI(root.querySelector('[data-role="preset-host"]'), director, context, doc);
     let notice = '', lastOwner = null, workspace;
@@ -98,7 +93,7 @@ export function mountUI(director, context, doc = document) {
         connectionUI.refresh();
         for (const el of root.querySelectorAll('[data-setting]')) {
             const name = el.dataset.setting;
-            el.disabled = !s || (name === 'model' && s.useCurrentModel) || (name === 'triggerProbability' && (s.fixedRoundEnabled || s.progressionMode))
+            el.disabled = !s || (name === 'triggerProbability' && (s.fixedRoundEnabled || s.progressionMode))
                 || (name === 'timeoutSeconds' && s.unlimitedGenerationTime)
                 || (['fixedRoundEnabled', 'fixedRoundInterval'].includes(name) && s.progressionMode)
                 || (['injectionMode', 'useMainPromptContext', 'progressionMode'].includes(name) && director.busy);
@@ -124,14 +119,7 @@ export function mountUI(director, context, doc = document) {
         }
         root.querySelector('[data-action="story-index"]').disabled = !chat || director.busy || Boolean(director.fill || chat.storyEpisode || director.discussion?.chatTask);
         root.querySelector('[data-action="story-end"]').disabled ||= !chat?.storyEpisode;
-        const list = root.querySelector('#red-models'); list.replaceChildren();
-        const models = new Set();
-        for (const select of doc.querySelectorAll('select[id*="model"]')) for (const option of select.options) {
-            if (option.value && !option.disabled) models.add(option.value);
-        }
-        for (const model of models) { const option = doc.createElement('option'); option.value = model; list.append(option); }
         if (field('pool').open) showEvents(chat);
-        field('current-model').hidden = director.connection?.read().mode === 'independent';
         headerUI.refresh();
         presetUI.refresh();
         workspace?.refresh();

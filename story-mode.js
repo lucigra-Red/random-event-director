@@ -5,7 +5,7 @@ import { generationLimit } from './request-limits.js';
 import { linked, doupoMaterials, unlocked, progressKey } from './doupo.js';
 
 export class StoryMode {
-    constructor(director) { this.d = director; this.sources = new WeakMap(); }
+    constructor(director) { this.d = director; }
     current(ctx, s, epoch, signal, allowPaused = false) {
         const d = this.d;
         return !d.disposed && !signal.aborted && d.epoch === epoch && d.context().chatMetadata === ctx.chatMetadata
@@ -17,9 +17,19 @@ export class StoryMode {
             return {role:'user',content:JSON.stringify({斗破设定:m.setting,说明:'资料可能描述其他时期。结合本局正文，只使用当前成立的设定。'})};
         }
         if (!isTimeIndex(s.storyIndex)) throw new Error('请手动读取世界书，建立完整时间索引');
-        const entries = await loadStoryEntries(ctx, signal);
+        const index = s.storyIndex;
+        if (!Array.isArray(index.materials)) {
+            const loaded = await loadStoryEntries(ctx, signal);
+            signal?.throwIfAborted();
+            const byKey = new Map(loaded.map(e => [e.key,e]));
+            index.materials = index.t.filter(row => row[1] !== -1).flatMap(([id]) => {
+                const entry = byKey.get(index.keys[id]);
+                return entry ? [{...entry,id}] : [];
+            });
+            this.d.save(ctx,s);
+        }
+        const entries = index.materials;
         signal?.throwIfAborted();
-        this.sources.set(ctx.chatMetadata, entries);
         const time = currentStoryTime(ctx);
         let message;
         if (time) {
@@ -98,10 +108,9 @@ export class StoryMode {
                 d.trace('斗破前置核对','info',`就近核对 ${m.nearby.length} 个节点，放行 ${allowed.length} 个。`,{},s.owner,'');
                 return this.select(ctx,s);
             }
-            const entries = await loadStoryEntries(ctx, controller.signal);
-            if (!entries.length) throw new Error('关联世界书没有可标注条目');
-            this.sources.set(ctx.chatMetadata, entries);
             if (rebuild || !isTimeIndex(s.storyIndex)) {
+                const entries = await loadStoryEntries(ctx, controller.signal);
+                if (!entries.length) throw new Error('关联世界书没有可标注条目');
                 task.kind = 'story-index'; d.changed();
                 const source = JSON.stringify({ entries: entries.map(({ id, title, book, content, disabled, ejs }) => ({ id, title, book, content, disabled, ejs })),
                     current_story: poolPrompt(ctx, s, 1).at(-1).content });
@@ -111,6 +120,7 @@ export class StoryMode {
                     { role: 'user', content: source }], Math.min(16000, Math.max(2200, entries.length * 32 + 512)));
                 const index = parseStoryIndex(result, entries);
                 if (!this.current(ctx, s, epoch, controller.signal, indexOnly)) return false;
+                index.materials = index.t.filter(row => row[1] !== -1).map(([id]) => entries[id]);
                 s.storyIndex = index; s.storyDate = time?.text || ''; s.storyPoolDate = '';
                 s.storyReferenceKey = ''; s.storyPoolReferenceKey = ''; s.storyReferenceLabel = '';
                 s.eventPool = []; s.poolGenerated = false;
