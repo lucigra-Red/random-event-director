@@ -13,7 +13,11 @@ export function doupoCard(ctx) {
     const data = ctx?.characters?.[ctx.characterId]?.data;
     const ext = data?.extensions;
     if (!ext) return null;
-    if (marked(ext.tavern_helper?.scripts)) return data;
+    const helper = ext.tavern_helper;
+    const scripts = Array.isArray(helper)
+        ? helper.find(entry => Array.isArray(entry) && entry[0] === 'scripts')?.[1]
+        : helper?.scripts;
+    if (marked(scripts) || marked(ext.TavernHelper_scripts)) return data;
     const ids = new Set(Array.isArray(ext.regex_scripts) ? ext.regex_scripts.map(row => row?.id) : []);
     const hits = legacy.filter(id => ids.has(id)).length;
     return hits >= 2 || (hits === 1 && ext.world === '斗破世界书') ? data : null;

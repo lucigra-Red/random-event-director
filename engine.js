@@ -222,7 +222,15 @@ export class Director {
         if (!done || this.context().chatMetadata !== ctx.chatMetadata || chatIdentity(this.context()) !== s.owner) return false;
         return this.rollNow();
     }
-    update(values) {
+    syncDoupoMode() {
+        const ctx = this.context();
+        if (this.disposed || this.busy || !doupoCard(ctx)) return false;
+        const s = this.state(ctx);
+        if (!s || (s.storyMode && s.doupoChoice === 'on')) return false;
+        this.update({ storyMode: true }, { activateDoupo: true });
+        return true;
+    }
+    update(values, { activateDoupo = false } = {}) {
         const ctx = this.context(), s = this.state(ctx);
         if (!s) { this.saveDefaults(values, ctx); return; }
         const next = config({ ...s, ...values });
@@ -231,7 +239,7 @@ export class Director {
         const progressionChanged = next.progressionMode !== s.progressionMode;
         const diceModeChanged = next.diceMode !== s.diceMode;
         const storyChanged = next.storyMode !== s.storyMode;
-        if (storyChanged) {
+        if (storyChanged || activateDoupo) {
             if (this.busy) throw new Error('请等待主聊天生成结束后切换剧情模式');
             this.cancelFill(); this.discussion?.cancel(); this.clear(); this.run = null;
             s.pendingEvent = null; s.majorEvent = null; s.progression = null; s.storyEpisode = null;
@@ -239,10 +247,10 @@ export class Director {
             s.eventPool = []; s.cycles = {}; s.poolGenerated = false; s.poolFocusId = '';
             s.refillAttempt = null; s.refillStopped = false; s.generationFailure = null; s.error = '';
             s.discussion.guide = null; s.discussion.proposal = null;
-            if (next.storyMode) {
+            if (storyChanged && next.storyMode) {
                 s.regularDirectorPreset = s.directorPreset; s.regularDiceMode = s.diceMode; s.regularProgressionMode = s.progressionMode;
                 next.directorPreset = s.storyDirectorPreset || { ...STORY_PRESET }; next.diceMode = 'pool';
-            } else {
+            } else if (storyChanged) {
                 s.storyDirectorPreset = s.directorPreset; next.directorPreset = s.regularDirectorPreset || { ...DEFAULT_PRESET };
                 next.diceMode = s.regularDiceMode === 'instant' ? 'instant' : 'pool'; next.progressionMode = s.regularProgressionMode === true;
             }
@@ -267,9 +275,10 @@ export class Director {
         if (modeChanged) this.clear();
         if (next.fixedRoundEnabled !== s.fixedRoundEnabled || next.fixedRoundInterval !== s.fixedRoundInterval) s.fixedRoundProgress = 0;
         Object.assign(s, next);
+        if (activateDoupo) s.doupoChoice = 'on';
         if (!s.enabled) { this.runAbortCleanup?.(); this.runAbortCleanup = null; this.cancelFill(); this.clear(); this.run = null; this.busy = false; }
         this.save(ctx, s);
-        if (s.enabled && !this.busy) void this.refill();
+        if (s.enabled && !this.busy && !activateDoupo) void this.refill();
     }
     cancelFill() { this.epoch++; this.fill?.controller.abort(); this.fill = null; }
     poolExpired(ctx, s) {
@@ -818,7 +827,7 @@ export class Director {
         this.discussion?.cancel();
         this.runAbortCleanup?.(); this.runAbortCleanup = null; this.backgroundSeen = false;
         this.cancelFill(); this.clear(); this.run = null; this.busy = false;
-        this.changed();
+        if (!this.syncDoupoMode()) this.changed();
         // No automatic API request merely from browsing between conversations.
     }
     invalidate(reason, messageId) {
@@ -971,6 +980,7 @@ import { activeHeader, normalizeHeader, headerMessages } from './headers.js';
 import { discussionState } from './discussion-state.js';
 import { PERSONA_PREFERENCES_KEY } from './personas.js';
 import { majorPoolInstruction, majorInjection, majorTurnEvent } from './major-events.js';
+import { doupoCard } from './doupo.js';
 import { progressionFocus, progressionPoolInstruction, progressionInjection, progressionTurnEvent } from './progression.js';
 import { instantEventInstruction, instantContextKey } from './instant-events.js';
 import { StoryMode } from './story-mode.js';
