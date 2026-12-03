@@ -1,10 +1,10 @@
 {
   "type": "script",
   "enabled": true,
-  "name": "初月 · 斗破联动标记",
+  "name": "初月 · 斗破联动标记（无界面）",
   "id": "10bfce93-030e-44e6-a8d2-b13f878a5389",
   "content": "/* chuyue.collab.doupo.v1 */",
-  "info": "供初月识别本角色卡，无需执行代码。",
+  "info": "导入当前角色卡的脚本列表即可。初月直接读取卡内标记，酒馆助手将脚本设为停用时也能识别。",
   "button": {
     "enabled": false,
     "buttons": []
@@ -12,5 +12,8 @@
   "data": {
     "chuyueCollab": "chuyue.collab.doupo.v1"
   },
-  "export_with": true
+  "export_with": {
+    "data": true,
+    "button": false
+  }
 }
