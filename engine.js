@@ -57,12 +57,13 @@ export function uuid(cryptoApi = globalThis.crypto) {
     return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 export function parseEvents(text, count, makeId = uuid) {
-    if (typeof text !== 'string' || text.length > 100000) throw new Error('副 AI 输出为空或过大');
-    let raw = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+    let raw = readGenerationText(text, 100000);
     // Accept prose around one JSON object, but never evaluate model output as code.
-    if (!raw.startsWith('{')) raw = raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1);
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed.events)) throw new Error('副 AI 返回缺少 events 数组');
+    const start = raw.indexOf('{'), end = raw.lastIndexOf('}');
+    if (start > 0 && end > start) raw = raw.slice(start, end + 1);
+    const parsed = parseGenerationJSON(raw);
+    if (!Array.isArray(parsed?.events)) throw new GenerationError('invalid-events', '副 AI 返回缺少 events 数组');
+    if (!parsed.events.length) throw new GenerationError('empty-events', '副 AI 返回的事件列表为空');
     const result = [], seen = new Set();
     for (const row of parsed.events.slice(0, 60)) {
         if (!row || typeof row.title !== 'string' || typeof row.content !== 'string') continue;
@@ -73,7 +74,7 @@ export function parseEvents(text, count, makeId = uuid) {
             weight: clamp(row.weight, 10, 1, 100), severity: row.severity === 'major' ? 'major' : 'ordinary', status: 'available' });
         if (result.length >= count) break;
     }
-    if (!result.length) throw new Error('副 AI 没有返回有效的事件起因');
+    if (!result.length) throw new GenerationError('invalid-events', '副 AI 没有返回有效的事件起因');
     return result;
 }
 export function hiddenPrompt(event, preset = null, ctx = {}) { return injectionText(event, preset, ctx); }
@@ -160,10 +161,11 @@ export class Director {
     }
     async previewMainPrompt(ctx, state, signal) {
         this.trace('提示词参考', 'info', '模拟空发送，组装当前主提示词；截取后终止，不发送主 AI 请求。', {}, state.owner, '');
-        if (!this.readMainPrompt) throw new Error('酒馆主提示词预览接口不可用，无法读取当前注入的剧情');
+        if (!this.readMainPrompt) throw new GenerationError('prompt-unsupported', '酒馆主提示词预览接口不可用');
         const text = await this.readMainPrompt(ctx, state, signal);
-        if (signal?.aborted || this.disposed || this.context().chatMetadata !== ctx.chatMetadata) throw new Error('提示词参考已取消');
-        if (typeof text !== 'string' || !text.trim()) throw new Error('未取得当前主提示词，请稍后重试');
+        if (signal?.aborted || this.disposed || this.context().chatMetadata !== ctx.chatMetadata)
+            throw new GenerationError('cancelled', '提示词参考已取消');
+        if (typeof text !== 'string' || !text.trim()) throw new GenerationError('empty-prompt', '未取得当前主提示词');
         this.mainPromptSnapshots.set(ctx.chatMetadata, { owner: state.owner, text });
         this.trace('提示词参考', 'success', '已取得当前组装的文本提示词，主 AI 模拟请求已终止；仅用于这次候选生成。', { characters: text.length }, state.owner, '');
         this.changed();
@@ -203,9 +205,16 @@ export class Director {
         try { const ctx = this.context(), s = this.state(ctx); if (s) { s.error = String(e.message || e).slice(0, 300); this.save(ctx, s); } } catch { /* never block host */ }
     }
     generationFailed(ctx, state, error, target) {
+        const stage = { pool: '事件池生成', instant: '即时情境生成', guide: '方向事件生成',
+            story: '剧情事件池生成', 'story-index': '剧情索引建立' }[target];
+        const advice = generationFailureAdvice(error, target);
+        const details = { advice: advice || undefined, httpStatus: error instanceof GenerationError ? error.httpStatus : undefined };
+        this.trace(stage, 'error', generationFailureSummary(error), details, state.owner, '');
         state.refillStopped = true;
-        state.generationFailure = { id: this.makeId(), target, message: String(error?.message || error || '未知错误').slice(0, 250) };
+        const failure = { id: this.makeId(), target, message: String(error?.message || error || '未知错误').slice(0, 250), advice };
+        state.generationFailure = failure;
         this.save(ctx, state);
+        return failure;
     }
     async retryGeneration({ enable = false } = {}) {
         const ctx = this.context(), s = this.state(ctx);
@@ -464,7 +473,7 @@ export class Director {
         this.fill = task; s.refillAttempt = { turn, time: this.now() }; s.error = '';
         this.trace('事件池生成', 'info', '开始调用副 AI 生成候选事件。', { needed, poolCount: s.eventPool.length, contextMessages: s.contextMessages }, s.owner, '');
         this.save(ctx, s);
-        const limit = generationLimit(s, controller, '副 AI 超时；正常聊天可继续', '事件生成已取消');
+        const limit = generationLimit(s, controller, '事件生成超时', '事件生成已取消');
         try {
             const response = await Promise.race([(async () => {
                 const messages = await this.poolMessages(ctx, s, needed, controller.signal);
@@ -482,7 +491,7 @@ export class Director {
             const excluded = new Set([...(replace ? [] : s.eventPool), s.pendingEvent?.event,
                 ...Object.values(s.cycles).map(c => c.event)].filter(Boolean).map(e => e.content));
             const accepted = events.filter(e => !excluded.has(e.content));
-            if (!accepted.length) throw new Error('副 AI 返回的事件全部重复');
+            if (!accepted.length) throw new GenerationError('duplicate-events', '副 AI 返回的事件全部与已有事件重复');
             // A top-up keeps the original batch age; replacing/empty pool starts a new age.
             if (replace || !s.eventPool.length) {
                 s.eventPoolGenerationTurn = assistantTurns(ctx.chat);
@@ -497,11 +506,10 @@ export class Director {
             this.save(ctx, s);
             return true;
         } catch (e) {
-            this.trace('事件池生成', 'error', '事件池未生成成功；可能是请求失败、超时、格式无效或事件重复。', {}, s.owner, '');
             if (epoch === this.epoch && !this.disposed && this.context().chatMetadata === ctx.chatMetadata
                 && chatIdentity(this.context()) === s.owner) {
                 this.generationFailed(ctx, s, e, 'pool');
-                this.fail(new Error(`${String(e.message || e)}；已停止自动生成，请手动重试。`));
+                this.fail(e);
             }
             return false;
         } finally {
@@ -937,7 +945,7 @@ export class Director {
         this.fill = task; s.error = '';
         this.trace('即时情境生成', 'info', '读取当前情境生成临时候选；抽取后不保存候选池。', { count: settings.targetCount }, s.owner, '');
         this.save(ctx, s);
-        const limit = generationLimit(settings, controller, '副 AI 超时；正常聊天可继续', '即时情境生成已取消');
+        const limit = generationLimit(settings, controller, '即时情境生成超时', '即时情境生成已取消');
         const current = () => !this.disposed && !controller.signal.aborted && epoch === this.epoch
             && this.context().chatMetadata === ctx.chatMetadata && chatIdentity(this.context()) === s.owner && s.enabled;
         try {
@@ -966,7 +974,7 @@ export class Director {
         } catch (e) {
             if (!this.disposed && epoch === this.epoch && this.context().chatMetadata === ctx.chatMetadata && s.owner === chatIdentity(this.context()) && s.enabled) {
                 this.generationFailed(ctx, s, e, 'instant');
-                this.fail(new Error(`${String(e.message || e)}；已停止自动生成，请手动重试。`));
+                this.fail(e);
             }
             return false;
         } finally {
@@ -986,3 +994,4 @@ import { instantEventInstruction, instantContextKey } from './instant-events.js'
 import { StoryMode } from './story-mode.js';
 import { storyInjection } from './story-worldbook.js';
 import { generationLimit } from './request-limits.js';
+import { GenerationError, generationFailureAdvice, generationFailureSummary, parseGenerationJSON, readGenerationText } from './generation-errors.js';

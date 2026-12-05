@@ -1,3 +1,5 @@
+import { GenerationError, parseGenerationJSON, readGenerationText } from './generation-errors.js';
+
 // Read source data only. Never render EJS, activate entries, or write host variables.
 export function normalizeStoryEntries(books) {
     const seen = new Set(), entries = [];
@@ -54,22 +56,22 @@ export async function loadStoryEntries(ctx, signal) {
 }
 
 export function parseStoryJSON(text) {
-    if (typeof text !== 'string' || text.length > 250000) throw new Error('剧情 AI 输出为空或过大');
-    return JSON.parse(text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, ''));
+    return parseGenerationJSON(readGenerationText(text, 250000, '剧情 AI'), '剧情 AI');
 }
 export function isTimeIndex(index) { return index?.version === 2 && Array.isArray(index.t) && Array.isArray(index.keys); }
 export function parseStoryIndex(text, entries) {
     const value = parseStoryJSON(text);
     if (!Array.isArray(value?.t) || value.t.length !== entries.length)
-        throw new Error('时间索引不完整：未覆盖全部世界书条目');
+        throw new GenerationError('invalid-index', '时间索引不完整，未覆盖全部世界书条目');
     const seen = new Set();
     for (const row of value.t) {
         if (!Array.isArray(row) || ![2, 3].includes(row.length) || !Number.isInteger(row[0]) || !entries[row[0]] || seen.has(row[0]))
-            throw new Error('时间索引不完整：条目重复、遗漏或编号无效');
+            throw new GenerationError('invalid-index', '时间索引的条目编号与世界书不符');
         const flag = row.length === 2 && [0, -1].includes(row[1]);
         if (!flag) {
             const start = storyTime(row[1]), end = storyTime(row[2] ?? row[1], true);
-            if (!start || !end || start.timestamp > end.timestamp) throw new Error('时间索引包含无效日期或颠倒的时间范围');
+            if (!start || !end) throw new GenerationError('invalid-index', '时间索引包含无效日期');
+            if (start.timestamp > end.timestamp) throw new GenerationError('invalid-index', '时间索引的起始日期晚于结束日期');
         }
         seen.add(row[0]);
     }

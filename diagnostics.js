@@ -1,5 +1,6 @@
 import { chatIdentity } from './engine.js';
 import { CURRENT_VERSION } from './updates.js';
+import { GenerationError } from './generation-errors.js';
 
 export const bodyFailureMessages = Object.freeze({
     'empty-body': '响应中没有正文。',
@@ -23,7 +24,7 @@ const enumDetails = { generationType: ['normal', 'regenerate', 'swipe', 'continu
     injectionTarget: ['system', 'prompt-prefix', 'none'], sourceEvidence: ['stack', 'unknown'],
     endpointType: ['chat-backend', 'text-backend', 'chat-api'], outcome: ['response', 'aborted', 'network-error', 'complete', 'incomplete'],
     scriptScope: ['global', 'preset', 'character', 'unknown'], scriptEvidence: ['api-call', 'iframe-stack', 'generation-id', 'candidate', 'unknown'] };
-const safeTextKeys = new Set(['requestId', 'samePayloadAs', 'model', 'sourcePlugins', 'sourceFrames', 'notificationType',
+const safeTextKeys = new Set(['requestId', 'samePayloadAs', 'model', 'sourcePlugins', 'sourceFrames', 'notificationType', 'advice',
     'helperVersion', 'helperCallId', 'helperMethod', 'helperEvent', 'scriptName', 'scriptId', 'candidateScripts']);
 const normalize = text => text.replace(/\s+/g, ' ').trim();
 export function inspectPrompt(payload, injection, eventContent) {
@@ -54,12 +55,11 @@ export function inspectPrompt(payload, injection, eventContent) {
         eventFound: !!event && text.includes(event), scannedCharacters: 2000000 - remaining, truncated };
 }
 export function errorCategory(error) {
-    const text = String(error?.message || '');
-    if (error?.name === 'AbortError' || /停止|取消/.test(text)) return '请求已取消';
-    if (/超时|timeout/i.test(text)) return '副 AI 请求超时';
-    if (/JSON|events|重复|有效.*事件|格式/.test(text) || error?.name === 'SyntaxError') return '副 AI 输出格式无效或事件重复';
-    if (/地址|密钥|模型|连接|预设|服务|API/.test(text)) return 'API、模型或预设配置错误';
-    return '发生异常；请结合当前阶段检查，原始错误内容不写入诊断日志';
+    if (error instanceof GenerationError) return error.summary;
+    if (error?.name === 'AbortError') return '请求已中止';
+    if (error?.name === 'TimeoutError') return '操作超时';
+    if (error?.name === 'SyntaxError') return '解析时发生语法错误';
+    return '发生未分类的异常，请查看对应阶段';
 }
 export class Diagnostics {
     constructor(context, { now = () => new Date(), limit = 1000, version = CURRENT_VERSION } = {}) {

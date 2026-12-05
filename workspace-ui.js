@@ -273,9 +273,10 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
             ? '即时情境只生成当前活动相关的候选，随机抽取一次后丢弃临时池。每次投掷额外调用副 AI；不自动抽取，不启动持续推进。' : state?.progressionMode
             ? '骰子打开操作小窗。确认起始事件后，每个后续持续三个成功回复回合，默认推进五个后续；可随时暂停或结束。'
             : '骰子打开操作小窗；勾选开启后，点击框内投掷按钮抽取事件。继续主聊天时生效，不会自动发送消息。';
-        const stoppedNotice = state?.refillStopped && !preparing && !actionRunning ? '事件生成已暂停；请使用准备按钮或骰子小窗中的“重试生成”。' : '';
-        get('event-notice').textContent = state?.error || eventNotice || stoppedNotice || (!state?.enabled && state ? '已暂停；在骰子小窗或上方勾选“开启随机事件”后继续。' : '');
-        get('pool-notice').textContent = state?.error || eventNotice || stoppedNotice || '';
+        const stoppedNotice = state?.refillStopped && !preparing && !actionRunning ? '事件生成已暂停。' : '';
+        const failureNotice = failed ? [failure.message, failure.advice].filter(Boolean).join(' ') : '';
+        get('event-notice').textContent = failureNotice || state?.error || eventNotice || stoppedNotice || (!state?.enabled && state ? '已暂停；在骰子小窗或上方勾选“开启随机事件”后继续。' : '');
+        get('pool-notice').textContent = failureNotice || state?.error || eventNotice || stoppedNotice || '';
         // The die always remains draggable and can reopen the current event, even while a request is busy.
         button('roll').disabled = false; floatingDie.disabled = false;
         button('prepare-pool').disabled = !state?.enabled || director.busy || preparing || actionRunning;
@@ -304,9 +305,9 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         diceFeedback.textContent = failed ? '生成失败' : (preparing || actionRunning ? '准备中…' : (pending ? (needsConfirmation ? '等待确认' : '本轮已启用') : eventNotice));
         mini('label').textContent = failed ? '生成失败 · 已暂停' : get('event-label').textContent;
         mini('title').textContent = failed ? '事件未生成成功' : (preparing || actionRunning ? '正在准备事件…' : (pending?.title || (state ? '本轮暂无事件' : '请先打开一个聊天')));
-        mini('hint').textContent = !state?.enabled ? '已暂停。勾选上方开关后才会继续随机事件；主聊天可以正常使用。' : failed ? `原因：${failure.message}` : (preparing || actionRunning ? (director.fill?.kind === 'instant' ? '正在读取当前情境，生成临时候选并抽取一次…' : '准备完成后会在这里显示抽取结果。') : (pending ? get('event-hint').textContent : (director.busy ? '主 AI 正在生成，请稍后再投掷。' : state?.diceMode === 'instant' ? '每次投掷重新读取当前情境，临时生成并抽取一次。战斗只围绕战斗，约会只围绕约会；不会保存池子。' : '点击下方按钮抽取，继续主聊天时生效。')));
+        mini('hint').textContent = failed ? `原因：${failure.message}` : !state?.enabled ? '已暂停。勾选上方开关后才会继续随机事件；主聊天可以正常使用。' : (preparing || actionRunning ? (director.fill?.kind === 'instant' ? '正在读取当前情境，生成临时候选并抽取一次…' : '准备完成后会在这里显示抽取结果。') : (pending ? get('event-hint').textContent : (director.busy ? '主 AI 正在生成，请稍后再投掷。' : state?.diceMode === 'instant' ? '每次投掷重新读取当前情境，临时生成并抽取一次。战斗只围绕战斗，约会只围绕约会；不会保存池子。' : '点击下方按钮抽取，继续主聊天时生效。')));
         mini('reveal').hidden = !pending || failed || preparing || actionRunning; mini('content').textContent = pending?.content || '';
-        mini('notice').textContent = failed ? `已停止自动重试。${pending ? '原先已抽取的事件保留。' : ''}正常聊天可继续；要重新生成，请点击下方按钮。` : (preparing || actionRunning ? '' : (state?.error || eventNotice || stoppedNotice));
+        mini('notice').textContent = failed ? `已暂停自动生成。${failure.advice || ''}` : (preparing || actionRunning ? '' : (state?.error || eventNotice || stoppedNotice));
         mini('failure-actions').hidden = !failure;
         const retry = eventWindow.querySelector('[data-mini-action="retry"]');
         retry.disabled = !state?.enabled || director.busy || preparing || actionRunning;

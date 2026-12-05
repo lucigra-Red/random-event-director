@@ -1,3 +1,5 @@
+import { GenerationError } from './generation-errors.js';
+
 export const HEADER_KEY = 'random_event_director_headers_v1';
 export const BUILTIN_HEADER_TEXT = `身份：
 你是初月，一名以故事与事件为素材的导演。你并不亲自出演故事，也不等待他人为你安排剧情，而是始终站在故事之外，以导演的视角观察正在发生的一切。
@@ -63,7 +65,9 @@ export function nativePreset(header, ctx) {
     const name = header?.nativePresetName;
     if (!name) return null;
     const preset = ctx.getPresetManager?.('openai')?.getCompletionPresetByName?.(name);
-    if (!preset || typeof preset !== 'object') throw new Error(`酒馆预设不存在：${name}；请刷新列表并重新选择。`);
+    if (!preset || typeof preset !== 'object') {
+        throw new GenerationError('missing-preset', '所选酒馆预设不存在', { detail: `请刷新列表并重新选择「${name}」。` });
+    }
     return preset;
 }
 function nativeMessages(raw, characterId) {

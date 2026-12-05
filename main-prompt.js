@@ -1,4 +1,5 @@
 import { isSecondaryPayload, requestGenerationType } from './request-isolation.js';
+import { GenerationError } from './generation-errors.js';
 
 const PREVIEW_MARKER = '__red_prompt_preview';
 
@@ -35,12 +36,13 @@ export class PromptPreview {
     constructor(director, context, doc) { Object.assign(this, { director, context, doc }); this.task = null; }
     async read(ctx, state, signal) {
         if (this.task || this.director.busy || ctx.streamingProcessor && !ctx.streamingProcessor.isFinished)
-            throw new Error('主提示词正在组装或主聊天正在生成，请结束后重试');
+            throw new GenerationError('prompt-busy', '酒馆正在处理生成，请结束后再读取提示词');
         const settingsEvent = ctx.eventTypes?.CHAT_COMPLETION_SETTINGS_READY;
         if (!['openai', 'textgenerationwebui'].includes(ctx.mainApi) || typeof ctx.generate !== 'function'
             || !ctx.eventTypes?.GENERATE_AFTER_DATA || ctx.mainApi === 'openai' && !settingsEvent)
-            throw new Error('当前酒馆连接无法预览主提示词；请切换聊天补全或文本补全，或关闭“提示词参考”');
-        if (signal?.aborted) throw new Error('提示词参考已取消');
+            throw new GenerationError('prompt-unsupported', '当前酒馆连接无法预览主提示词',
+                { detail: '请切换聊天补全或文本补全，或关闭“提示词参考”。' });
+        if (signal?.aborted) throw new GenerationError('cancelled', '提示词参考已取消');
         const task = { state, settingsEvent, metadata: ctx.chatMetadata, marker: this.director.makeId(),
             text: '', started: false, marked: false, cancelled: false,
             // Luker treats AbortError as a reason to abort the shared controller.
@@ -53,10 +55,10 @@ export class PromptPreview {
         if (input?.value) { input.value = ''; input.dispatchEvent(new Event('input', { bubbles: true })); }
         let timer;
         const stopped = new Promise((_, reject) => {
-            const cancel = message => { task.cancelled = true; reject(new Error(message)); };
-            task.cancel = () => cancel('提示词参考已取消');
+            const cancel = error => { task.cancelled = true; reject(error); };
+            task.cancel = () => cancel(new GenerationError('cancelled', '提示词参考已取消'));
             signal?.addEventListener('abort', task.cancel, { once: true });
-            timer = setTimeout(() => cancel('当前提示词组装超时，请检查其他扩展后重试'), 20000);
+            timer = setTimeout(() => cancel(new GenerationError('prompt-timeout', '当前提示词组装超时')), 20000);
         });
         const generate = Promise.resolve().then(() => {
             if (task.cancelled || signal?.aborted || this.director.disposed || this.context().chatMetadata !== task.metadata)
@@ -67,7 +69,7 @@ export class PromptPreview {
         }).catch(error => {
             if (error === task.stopError || task.blocked && error?.name === 'AbortError') return;
             if (!task.blocked && (error?.name === 'AbortError' || error?.message === 'Generation was aborted.'))
-                throw new Error('读取当前提示词时，酒馆提前中止了生成；请重试', { cause: error });
+                throw new GenerationError('cancelled', '读取当前提示词时，酒馆提前中止了生成');
             throw error;
         }).finally(() => {
             clearTimeout(timer); signal?.removeEventListener('abort', task.cancel); restore();
@@ -78,8 +80,8 @@ export class PromptPreview {
         try {
             await Promise.race([generate, stopped]);
             if (task.cancelled || signal?.aborted || this.director.disposed || this.context().chatMetadata !== task.metadata)
-                throw new Error('提示词参考已取消或聊天已切换');
-            if (!task.text) throw new Error('未取得当前主提示词，模拟请求可能被其他扩展提前终止；已停止事件生成');
+                throw new GenerationError('cancelled', '提示词预览已失效');
+            if (!task.text) throw new GenerationError('empty-prompt', '未取得当前主提示词');
             return task.text;
         } finally { clearTimeout(timer); signal?.removeEventListener('abort', task.cancel); }
     }

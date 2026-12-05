@@ -4,13 +4,11 @@ import { discussionState } from './discussion-state.js';
 import { isPersona, personaPrompt } from './personas.js';
 import { progressionFocus } from './progression.js';
 import { generationLimit } from './request-limits.js';
+import { parseGenerationJSON, readGenerationText } from './generation-errors.js';
 
 export function parseDiscussion(text) {
-    if (typeof text !== 'string' || text.length > 30000) throw new Error('讨论回复为空或过长');
-    const raw = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
-    let row;
-    try { row = JSON.parse(raw); } catch { throw new Error('讨论回复格式不正确，请重新发送'); }
-    if (typeof row.reply !== 'string' || !row.reply.trim() || row.reply.length > 6000
+    const row = parseGenerationJSON(readGenerationText(text, 30000, '讨论 AI'), '讨论 AI');
+    if (typeof row?.reply !== 'string' || !row.reply.trim() || row.reply.length > 6000
         || typeof row.summary !== 'string' || !row.summary.trim() || row.summary.length > 2000) throw new Error('讨论回复缺少有效的回复或方向总结');
     return { reply: row.reply.trim(), summary: row.summary.trim() };
 }
@@ -61,7 +59,11 @@ export class Discussion {
             disc.messages.push({ id: d.makeId(), role: 'assistant', content: row.reply, persona: task.persona }); disc.messages = disc.messages.slice(-40);
             disc.proposal = { id: d.makeId(), summary: row.summary }; d.save(ctx, s); return true;
         } catch (e) {
-            if (this.current(ctx, task.owner, task.revision) && this.chatTask === task) { disc.error = task.controller.signal.aborted ? '请求已停止，可以继续讨论。' : String(e.message || e).slice(0, 300); d.save(ctx, s); }
+            if (this.current(ctx, task.owner, task.revision) && this.chatTask === task) {
+                disc.error = e?.reason === 'cancelled' && task.controller.signal.aborted
+                    ? '请求已停止，可以继续讨论。' : String(e.message || e).slice(0, 300);
+                d.save(ctx, s);
+            }
             return false;
         } finally { if (this.chatTask === task) this.chatTask = null; d.changed(); }
     }
@@ -126,10 +128,9 @@ export class Discussion {
             if (majorId) for (const event of disc.guide.pool) event.severity = 'ordinary';
             d.trace('方向事件就绪', 'success', '方向候选已准备，只等待一次事件触发。', { count: disc.guide.pool.length }, s.owner, ''); d.save(ctx, s); return true;
         } catch (e) {
-            d.trace('方向事件生成', 'error', '方向候选未生成成功；请检查副 AI 请求或输出格式。', {}, s.owner, '');
             if (this.current(ctx, task.owner, task.revision) && this.guideTask === task && disc.guide?.id === id) {
-                d.generationFailed(ctx, s, e, 'guide');
-                disc.error = `${String(e.message || e).slice(0, 250)}；已停止自动生成，请点击“重新准备”或小窗中的“重试生成”。`; d.save(ctx, s);
+                const { message, advice } = d.generationFailed(ctx, s, e, 'guide');
+                disc.error = [message, advice].filter(Boolean).join(' '); d.save(ctx, s);
             }
             return false;
         } finally { if (this.guideTask === task) this.guideTask = null; d.changed(); }

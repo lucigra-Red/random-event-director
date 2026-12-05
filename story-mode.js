@@ -75,7 +75,7 @@ export class StoryMode {
         const send = async (messages, maxOutputTokens) => {
             controller.signal.throwIfAborted();
             if (!this.current(ctx, s, epoch, controller.signal, indexOnly)) throw new Error('剧情准备已取消');
-            const limit = generationLimit(s, controller, '副 AI 超时；可提高超时设置后重试', '剧情准备已取消');
+            const limit = generationLimit(s, controller, '剧情准备超时', '剧情准备已取消');
             try {
                 return await Promise.race([
                     d.request(ctx, messages, { ...s, maxOutputTokens }, controller.signal),
