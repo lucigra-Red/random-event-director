@@ -1,7 +1,6 @@
 import { choose, parseEvents, poolPrompt } from './engine.js';
 import { loadStoryEntries, parseStoryIndex, parseStoryJSON, materialMessage, promptMaterialMessage, storyPromptKey, completedStory, isTimeIndex } from './story-worldbook.js';
 import { currentStoryTime } from './story-time.js';
-import { generationLimit } from './request-limits.js';
 import { linked, doupoMaterials, unlocked, progressKey } from './doupo.js';
 
 export class StoryMode {
@@ -75,13 +74,7 @@ export class StoryMode {
         const send = async (messages, maxOutputTokens) => {
             controller.signal.throwIfAborted();
             if (!this.current(ctx, s, epoch, controller.signal, indexOnly)) throw new Error('剧情准备已取消');
-            const limit = generationLimit(s, controller, '剧情准备超时', '剧情准备已取消');
-            try {
-                return await Promise.race([
-                    d.request(ctx, messages, { ...s, maxOutputTokens }, controller.signal),
-                    limit.promise,
-                ]);
-            } finally { limit.cleanup(); }
+            return d.requestPoolAI(ctx, messages, { ...s, maxOutputTokens }, controller, '剧情准备超时', '剧情准备已取消');
         };
         try {
             if (collab) {

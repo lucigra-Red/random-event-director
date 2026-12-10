@@ -58,7 +58,7 @@ export class PromptPreview {
             const cancel = error => { task.cancelled = true; reject(error); };
             task.cancel = () => cancel(new GenerationError('cancelled', '提示词参考已取消'));
             signal?.addEventListener('abort', task.cancel, { once: true });
-            timer = setTimeout(() => cancel(new GenerationError('prompt-timeout', '当前提示词组装超时')), 20000);
+            timer = setTimeout(() => cancel(new GenerationError('prompt-timeout', '等待酒馆组装提示词已超时（60 秒），本次候选生成请求尚未发送')), 60000);
         });
         const generate = Promise.resolve().then(() => {
             if (task.cancelled || signal?.aborted || this.director.disposed || this.context().chatMetadata !== task.metadata)

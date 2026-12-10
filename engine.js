@@ -160,9 +160,21 @@ export class Director {
         return snapshot?.owner === chatIdentity(ctx) ? snapshot.text : '';
     }
     async previewMainPrompt(ctx, state, signal) {
-        this.trace('提示词参考', 'info', '模拟空发送，组装当前主提示词；截取后终止，不发送主 AI 请求。', {}, state.owner, '');
+        this.trace('提示词参考', 'info', '正在等待酒馆组装提示词，尚未请求生成候选。', {}, state.owner, '');
         if (!this.readMainPrompt) throw new GenerationError('prompt-unsupported', '酒馆主提示词预览接口不可用');
-        const text = await this.readMainPrompt(ctx, state, signal);
+        const task = [this.fill, this.discussion?.guideTask].find(t => t && t.controller.signal === signal);
+        const timer = task && setTimeout(() => {
+            if (signal.aborted || (task !== this.fill && task !== this.discussion?.guideTask)) return;
+            task.waitingPrompt = true;
+            this.trace('提示词参考', 'info', '已等待酒馆组装提示词 10 秒。', {}, state.owner, '');
+            this.changed();
+        }, 10000);
+        let text;
+        try { text = await this.readMainPrompt(ctx, state, signal); }
+        finally {
+            clearTimeout(timer);
+            if (task?.waitingPrompt) { task.waitingPrompt = false; this.changed(); }
+        }
         if (signal?.aborted || this.disposed || this.context().chatMetadata !== ctx.chatMetadata)
             throw new GenerationError('cancelled', '提示词参考已取消');
         if (typeof text !== 'string' || !text.trim()) throw new GenerationError('empty-prompt', '未取得当前主提示词');
@@ -170,6 +182,16 @@ export class Director {
         this.trace('提示词参考', 'success', '已取得当前组装的文本提示词，主 AI 模拟请求已终止；仅用于这次候选生成。', { characters: text.length }, state.owner, '');
         this.changed();
         return text;
+    }
+    async requestPoolAI(ctx, messages, settings, controller, timeoutMessage, cancelMessage) {
+        controller.signal.throwIfAborted();
+        const limit = generationLimit(settings, controller, timeoutMessage, cancelMessage);
+        try {
+            this.trace('副 AI 请求', 'info', '已准备好请求，正在等待副 AI 返回。', {}, settings.owner, '');
+            const response = await Promise.race([this.request(ctx, messages, settings, controller.signal), limit.promise]);
+            this.trace('副 AI 返回', 'success', '已收到副 AI 响应，开始解析结果。', { characters: typeof response === 'string' ? response.length : 0 }, settings.owner, '');
+            return response;
+        } finally { limit.cleanup(); }
     }
     async poolMessages(ctx, state, count, signal) {
         const text = state.useMainPromptContext ? await this.previewMainPrompt(ctx, state, signal) : '';
@@ -471,17 +493,13 @@ export class Director {
         const controller = new AbortController(), epoch = this.epoch;
         const task = { controller, epoch, owner: s.owner };
         this.fill = task; s.refillAttempt = { turn, time: this.now() }; s.error = '';
-        this.trace('事件池生成', 'info', '开始调用副 AI 生成候选事件。', { needed, poolCount: s.eventPool.length, contextMessages: s.contextMessages }, s.owner, '');
+        this.trace('事件池生成', 'info', '开始准备候选事件所需资料。', { needed, poolCount: s.eventPool.length, contextMessages: s.contextMessages }, s.owner, '');
         this.save(ctx, s);
-        const limit = generationLimit(s, controller, '事件生成超时', '事件生成已取消');
         try {
-            const response = await Promise.race([(async () => {
-                const messages = await this.poolMessages(ctx, s, needed, controller.signal);
-                if (controller.signal.aborted || this.disposed || epoch !== this.epoch || this.context().chatMetadata !== ctx.chatMetadata || !s.enabled)
-                    throw new Error('事件生成已取消');
-                return this.request(ctx, messages, s, controller.signal);
-            })(), limit.promise]);
-            this.trace('副 AI 返回', 'success', '已收到副 AI 响应，开始解析事件。', { characters: typeof response === 'string' ? response.length : 0 }, s.owner, '');
+            const messages = await this.poolMessages(ctx, s, needed, controller.signal);
+            if (controller.signal.aborted || this.disposed || epoch !== this.epoch || this.context().chatMetadata !== ctx.chatMetadata || !s.enabled)
+                throw new Error('事件生成已取消');
+            const response = await this.requestPoolAI(ctx, messages, s, controller, '事件生成超时', '事件生成已取消');
             if (this.disposed || controller.signal.aborted || epoch !== this.epoch || this.context().chatMetadata !== ctx.chatMetadata
                 || chatIdentity(this.context()) !== s.owner || !s.enabled) {
                 this.trace('事件池生成', 'skip', '请求已取消或聊天、配置已变化，丢弃这次返回。', {}, s.owner, ''); return false;
@@ -513,7 +531,6 @@ export class Director {
             }
             return false;
         } finally {
-            limit.cleanup();
             if (this.fill === task) this.fill = null;
             this.changed();
         }
@@ -945,16 +962,13 @@ export class Director {
         this.fill = task; s.error = '';
         this.trace('即时情境生成', 'info', '读取当前情境生成临时候选；抽取后不保存候选池。', { count: settings.targetCount }, s.owner, '');
         this.save(ctx, s);
-        const limit = generationLimit(settings, controller, '即时情境生成超时', '即时情境生成已取消');
         const current = () => !this.disposed && !controller.signal.aborted && epoch === this.epoch
             && this.context().chatMetadata === ctx.chatMetadata && chatIdentity(this.context()) === s.owner && s.enabled;
         try {
-            const response = await Promise.race([(async () => {
-                const messages = await this.poolMessages(ctx, settings, settings.targetCount, controller.signal);
-                messages.push({ role: 'system', content: instantEventInstruction(settings.targetCount) });
-                if (!current()) throw new Error('即时情境生成已取消');
-                return this.request(ctx, messages, settings, controller.signal);
-            })(), limit.promise]);
+            const messages = await this.poolMessages(ctx, settings, settings.targetCount, controller.signal);
+            messages.push({ role: 'system', content: instantEventInstruction(settings.targetCount) });
+            if (!current()) throw new Error('即时情境生成已取消');
+            const response = await this.requestPoolAI(ctx, messages, settings, controller, '即时情境生成超时', '即时情境生成已取消');
             if (!current()) return false;
             if (this.busy || instantContextKey(this.context(), settings) !== contextKey) throw new Error('准备期间聊天内容已变化，请重新投掷即时情境事件');
             const candidates = parseEvents(response, settings.targetCount, this.makeId);
@@ -978,7 +992,8 @@ export class Director {
             }
             return false;
         } finally {
-            limit.cleanup(); if (this.fill === task) this.fill = null; this.changed();
+            if (this.fill === task) this.fill = null;
+            this.changed();
         }
     }
     dispose() { this.disposed = true; this.runAbortCleanup?.(); this.runAbortCleanup = null; this.discussion?.cancel(); this.cancelFill(); this.clear(); this.run = null; this.mainPromptSnapshots = new WeakMap(); }

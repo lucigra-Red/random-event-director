@@ -120,7 +120,7 @@ export class Discussion {
             const settings = structuredClone(s), messages = await d.poolMessages(ctx, settings, 3, task.controller.signal);
             if (!this.current(ctx, task.owner, task.revision) || task.controller.signal.aborted) return false;
             messages.push({ role: 'user', content: `用户已确认的本次事件方向：${disc.guide.summary}\n仅为这一次事件生成 3 个不同候选起因。保留玩家自主权，仍遵守上面的 events JSON 格式。` });
-            const response = await this.timed(task, ctx, messages, settings);
+            const response = await d.requestPoolAI(ctx, messages, settings, task.controller, '副 AI 超时，请重试', '请求已停止');
             if (!this.current(ctx, task.owner, task.revision) || this.guideTask !== task || task.controller.signal.aborted || disc.guide?.id !== id || (s.majorEvent?.id || null) !== majorId || progressionFocus(s) !== focus) return false;
             disc.guide.pool = parseEvents(response, 3, d.makeId); s.refillStopped = false; s.generationFailure = null; s.error = '';
             disc.guide.majorId = majorId;

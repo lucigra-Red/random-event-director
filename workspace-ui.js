@@ -11,7 +11,7 @@ import { linked } from './doupo.js';
 const WORKSPACE_KEY = 'random_event_director_workspace_ui_v1';
 const WINDOW_SIZES = new Set(['small', 'medium', 'large']);
 const STORY_PROGRESS_DURATION = 7000;
-const STORY_CUE_DURATION = 1200;
+const STORY_CUE_DURATION = 2500;
 // A faceted D10 silhouette, not a six-sided pip die. Decorative faces do not represent an event probability roll.
 const D10 = `<svg class="red-d10" viewBox="0 0 100 108" aria-hidden="true" focusable="false"><path class="red-die-shadow" d="M50 7 89 38 79 76 50 100 21 76 11 38Z"/><path class="red-die-face red-die-face-top" d="M50 7 11 38 50 29 89 38Z"/><path class="red-die-face red-die-face-left" d="M11 38 21 76 37 63 50 29Z"/><path class="red-die-face red-die-face-center" d="M50 29 37 63 50 89 63 63Z"/><path class="red-die-face red-die-face-right" d="M89 38 79 76 63 63 50 29Z"/><path class="red-die-face red-die-face-bottom" d="M21 76 50 100 79 76 63 63 50 89 37 63Z"/><path class="red-die-edges" d="M50 7 89 38 79 76 50 100 21 76 11 38Z M11 38 50 29 89 38 M50 7V29 M50 29 37 63 21 76 M50 29 63 63 79 76 M37 63 50 89 63 63 M50 89V100"/><text class="red-die-number" x="50" y="64" text-anchor="middle">10</text><path class="red-die-glint" d="M46 17h8 M50 13v8"/></svg>`;
 
@@ -188,11 +188,11 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         storyCue.hidden = false;
         if (!reducedMotion.matches) {
             storyCueMotion = storyCue.animate?.([
-                { opacity: 0, clipPath: 'inset(0 48%)' },
-                { opacity: 1, clipPath: 'inset(0)', offset: .2 },
-                { opacity: 1, clipPath: 'inset(0)', offset: .78 },
+                { opacity: 0, clipPath: 'inset(0 48%)', easing: 'ease-out' },
+                { opacity: 1, clipPath: 'inset(0)', offset: .16 },
+                { opacity: 1, clipPath: 'inset(0)', offset: .76, easing: 'ease-in' },
                 { opacity: 0, clipPath: 'inset(0)' },
-            ], { duration: STORY_CUE_DURATION, easing: 'ease', fill: 'both' });
+            ], { duration: STORY_CUE_DURATION, easing: 'linear', fill: 'both' });
         }
         storyCueTimer = doc.defaultView.setTimeout(hideStoryCue, STORY_CUE_DURATION);
     }
@@ -460,6 +460,13 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
                     : `${episode?.reference || episode?.date || state?.storyReferenceLabel || state?.storyDate || '当前剧情'} · ${turns}`;
                 card.querySelector('button').textContent = '结束当前剧情'; card.querySelector('button').disabled = director.busy || actionRunning;
             }
+        }
+        if (state?.enabled && (director.fill?.waitingPrompt || director.discussion?.guideTask?.waitingPrompt)) {
+            const title = '正在等待酒馆组装提示词…';
+            const hint = '记忆插件或其他扩展可能正在处理请求，请稍候。';
+            mini('title').textContent = title;
+            mini('hint').textContent = hint;
+            get('event-notice').textContent = get('pool-notice').textContent = title + hint;
         }
         if (anchor) {
             const dieRect = floatingDie.getBoundingClientRect(), dockRect = diceDock.getBoundingClientRect();

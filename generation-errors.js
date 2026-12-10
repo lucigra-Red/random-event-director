@@ -44,6 +44,7 @@ export function generationFailureAdvice(error, target) {
         case 'timeout':
             return `如果反复超时，请检查副 AI 服务的超时限制。${retry}`;
         case 'prompt-timeout':
+            return '如果记忆插件或其他扩展正在更新，请等处理结束后再重试。';
         case 'prompt-busy':
         case 'cancelled':
             return '请等酒馆当前的生成结束，再重试。';
