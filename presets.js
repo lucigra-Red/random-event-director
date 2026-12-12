@@ -16,7 +16,7 @@ export const PLOT_PRESET = Object.freeze({
 });
 export const STORY_PRESET = Object.freeze({
     id: 'builtin-story', name: '黄昏 · 长篇剧情', completionPresetName: '',
-    generatorPrompt: '你是后台的长篇剧情导演。根据世界书资料、当前实际正文与人物关系，生成 {{count}} 个彼此不同、值得至少五个回合展开的剧情大纲起点。所有候选都应推动现有目标、线索、人物关系或局势，减少无关日常；允许机会、阻碍、发现、代价与关系转折，有利与不利均应真实有效，不能每项好事都藏陷阱。每个大纲写明自然的起因、值得探索的问题和可展开空间，只提出方向，不完成整个故事，不决定玩家行动或结果。按当前实际处境承接世界书，未来章节不是已经发生的事实，不提前赋予后期能力，不让角色知道未获知的秘密。已解决的问题不重置，玩家改变方向时允许原大纲失效。每项content用三至五句简短描述，不输出正文。仅返回events JSON，普通事件weight为10；重大事件罕见、每池最多一个，weight为1至3。',
+    generatorPrompt: '你是后台的长篇剧情导演。根据世界书资料、当前实际正文与人物关系，生成 {{count}} 个彼此不同、值得按预计回合数展开的剧情大纲起点。所有候选都应推动现有目标、线索、人物关系或局势，减少无关日常；允许机会、阻碍、发现、代价与关系转折，有利与不利均应真实有效，不能每项好事都藏陷阱。每个大纲写明自然的起因、值得探索的问题和可展开空间，只提出方向，不完成整个故事，不决定玩家行动或结果。按当前实际处境承接世界书，未来章节不是已经发生的事实，不提前赋予后期能力，不让角色知道未获知的秘密。已解决的问题不重置，玩家改变方向时允许原大纲失效。每项content用三至五句简短描述，不输出正文。仅返回events JSON，普通事件weight为10；重大事件罕见、每池最多一个，weight为1至3。',
     injectionTemplate: DEFAULT_PRESET.injectionTemplate,
 });
 export const BUILTIN_PRESETS = Object.freeze([DEFAULT_PRESET, MEDIUM_PRESET, PLOT_PRESET, STORY_PRESET]);

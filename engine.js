@@ -1,6 +1,7 @@
+import { activeTrack, prepareTrack, endingPrompt, validFloor, recordFloor } from './event-progress.js';
 export const KEY = 'random_event_director_v1';
 export const DEFAULTS = Object.freeze({ enabled: false, triggerProbability: 25, fixedRoundEnabled: false, fixedRoundInterval: 5, targetCount: 10,
-    refillThreshold: 2, expiryTurns: 10, majorEventTurns: 5, diceMode: 'pool', storyMode: false, storyManual: false, progressionMode: false, progressionCycles: 5, contextMessages: 16, contextChars: 24000, includeHiddenMessages: false, useMainPromptContext: false, hideDice: false,
+    refillThreshold: 2, expiryTurns: 10, majorEventTurns: 5, stageTurns: 3, storyTurns: 5, doupoTurns: 5, endingMode: 'fixed', trackerDisplay: 'auto', diceMode: 'pool', storyMode: false, storyManual: false, progressionMode: false, progressionCycles: 5, contextMessages: 16, contextChars: 24000, includeHiddenMessages: false, useMainPromptContext: false, hideDice: false,
     timeoutSeconds: 45, unlimitedGenerationTime: true, useCurrentModel: true, outgoingInjection: true, injectionMode: 'force', forceInjection: true, model: '', worldNotes: '', directorPreset: null, headerPreset: null });
 const REPLAY = new Set(['regenerate', 'swipe', 'continue', 'append']);
 const ALLOWED = new Set(['normal', 'regenerate', 'swipe', 'continue', 'append']);
@@ -17,6 +18,10 @@ export function config(raw = {}) {
         storyMode: raw.storyMode === true,
         storyManual: raw.storyManual === true,
         progressionMode: raw.storyMode !== true && raw.progressionMode === true,
+        endingMode: raw.endingMode === 'smart' ? 'smart' : 'fixed',
+        trackerDisplay: ['always', 'hidden'].includes(raw.trackerDisplay) ? raw.trackerDisplay : 'auto',
+        stageTurns: clamp(raw.stageTurns, 3, 1, 20), storyTurns: clamp(raw.storyTurns, 5, 1, 20),
+        doupoTurns: clamp(raw.doupoTurns, 5, 1, 20),
         progressionCycles: clamp(raw.progressionCycles ?? raw.progressionTurns, 5, 1, 20),
         targetCount: clamp(raw.targetCount, 10, 1, 20), refillThreshold: clamp(raw.refillThreshold, 2, 0, 19),
         expiryTurns: clamp(raw.expiryTurns, 10, 5, 10), majorEventTurns: clamp(raw.majorEventTurns, 5, 1, 20), contextMessages: clamp(raw.contextMessages, 16, 1, 40),
@@ -145,6 +150,15 @@ export class Director {
             state.eventPool = []; state.poolGenerated = false; state.poolRefreshTurns = undefined;
             state.refillAttempt = null;
         }
+        if (state.progression && !state.progression.stageDuration) {
+            const p = state.progression; p.stageDuration = 3; p.duration = 3;
+            p.turns = p.stageIndex ? Math.max(0, 3 - p.stageRemaining) : 0;
+        }
+        const track = activeTrack(state);
+        if (track && !track.floors) {
+            track.duration ||= state.storyTurns;
+            prepareTrack(state, ctx, track, track.turns ?? Math.max(0, track.duration - track.remaining));
+        }
         state.poolFocusId ||= '';
         // Preserve an exhausted batch's lifetime across reloads; migrate older saved batches.
         state.poolGenerated = state.poolGenerated === true || state.eventPool.length > 0 || state.poolRefreshTurns != null
@@ -199,7 +213,7 @@ export class Director {
         if (state.storyMode) {
             messages.push(await this.story.materials(ctx, state, signal, text));
             const positioning = state.storyDate ? `正文当前日期为${state.storyDate}，以实际经历和时间为准，从所附临近日期资料中选择现在适合发生的事件。` : '正文无明确日期，以本次组装提示词中实际注入的剧情或卷章定位，再结合近期正文判断现在适合发生的事件；不能因为某段大纲被注入，就认定其中事件已经发生。';
-            messages.push({ role: 'system', content: `剧情模式固定协议：生成${count}个不同的长剧情起始大纲，预计各能自然展开至少五个成功回复回合；不写完整正文，不决定玩家行动或结果，不重复已解决的事件。复用所选导演的风格。${positioning}不提前套用遥远后期剧情，不重新上演过期事件，不要求时间线必然照原作发生。不需要判断或返回阶段编号。只返回JSON：{"events":[{"title":"标题","type":"clue","severity":"ordinary","weight":10,"content":"几句简洁的大纲：起因、目标或矛盾及可以展开的空间，不预定结局"}]}。` });
+            messages.push({ role: 'system', content: `剧情模式固定协议：生成${count}个不同的长剧情起始大纲，预计各能自然展开 ${state.storyTurns} 个成功回复回合；不写完整正文，不决定玩家行动或结果，不重复已解决的事件。复用所选导演的风格。${positioning}不提前套用遥远后期剧情，不重新上演过期事件，不要求时间线必然照原作发生。不需要判断或返回阶段编号。只返回JSON：{"events":[{"title":"标题","type":"clue","severity":"ordinary","weight":10,"content":"几句简洁的大纲：起因、目标或矛盾及可以展开的空间，不预定结局"}]}。` });
             if (state.discussion.guide?.summary) messages.push({ role: 'user', content: `用户确认的本次剧情方向：${state.discussion.guide.summary}` });
         }
         return messages;
@@ -305,6 +319,10 @@ export class Director {
         }
         if (modeChanged) this.clear();
         if (next.fixedRoundEnabled !== s.fixedRoundEnabled || next.fixedRoundInterval !== s.fixedRoundInterval) s.fixedRoundProgress = 0;
+        if (next.enabled !== s.enabled && activeTrack(s)) {
+            activeTrack(s).nextFloor = ctx.chat.length;
+            for (const cycle of Object.values(s.cycles)) if (cycle.status === 'pending') cycle.skipRecovery = true;
+        }
         Object.assign(s, next);
         if (activateDoupo) s.doupoChoice = 'on';
         if (!s.enabled) { this.runAbortCleanup?.(); this.runAbortCleanup = null; this.cancelFill(); this.clear(); this.run = null; this.busy = false; }
@@ -318,17 +336,89 @@ export class Director {
         const interval = clamp(s.poolRefreshTurns, s.expiryTurns, 5, s.expiryTurns);
         return assistantTurns(ctx.chat) - s.eventPoolGenerationTurn >= interval;
     }
+    beginTrack(ctx, s, track) {
+        prepareTrack(s, ctx, track);
+        this.trace('推进起点', 'info', track.ending === 'smart' ? '智能判断收尾' : '定回合收尾',
+            { startFloor: track.startFloor, duration: track.duration });
+    }
+    advanceTrack(ctx, s, cycle, message, id, key) {
+        const t = activeTrack(s);
+        if (!t || !(cycle.storyId === t.id || cycle.majorId === t.id ||
+            (cycle.progressionId === t.id && cycle.progressionStage === t.stageIndex))) return;
+        const result = recordFloor(t, id, message, key);
+        if (!result) return;
+        const { marker, finished } = result;
+        const smart = t.ending === 'smart' && t.stageIndex !== 0;
+        const details = { startFloor: t.startFloor, replyFloor: id, turns: t.turns, duration: t.duration, closing: !!cycle.closing };
+        const reason = !t.stageIndex && t === s.progression ? '起始事件已生效' : smart
+            ? (marker === null ? '未识别首行标记，继续推进' : marker ? '首行 true，本段结束' : '首行 false，继续推进')
+            : finished ? '定回合收尾完成' : '定回合推进中';
+        this.trace('剧情完成判断', smart && marker === null ? 'warn' : finished ? 'success' : 'info', reason, details);
+        if (t === s.storyEpisode) {
+            if (finished) this.story.clear(ctx, s, reason);
+        } else if (t === s.majorEvent) {
+            t.started = true; delete t.previousPool;
+            t.remaining = Math.max(1, t.duration - t.turns);
+            if (finished) this.clearMajor(ctx, s, { reason });
+        } else {
+            t.started = true;
+            t.stageRemaining = finished ? 0 : Math.max(0, t.duration - t.turns);
+            t.remaining = Math.max(1, (t.cycles - t.stageIndex) * t.duration + t.stageRemaining);
+            if (!finished) return;
+            if (t.stageIndex >= t.cycles) { this.clearProgression(ctx, s, { reason }); return; }
+            t.awaitingNext = true; t.revision++;
+            this.cancelFill(); s.eventPool = []; s.poolGenerated = false; s.refillAttempt = null;
+            s.refillStopped = false; s.generationFailure = null; s.error = '';
+            this.discussion?.guideTask?.controller.abort();
+            if (this.discussion) this.discussion.guideTask = null;
+            if (s.discussion.guide) { s.discussion.guide.pool = []; s.discussion.guide.progressionFocus = ''; }
+            this.trace('推进阶段完成', 'success', '准备相关候选并抽取下一个后续事件。', details);
+        }
+    }
+    restoreTrack() {
+        const ctx = this.context(), s = this.state(ctx), t = activeTrack(s);
+        if (!s?.enabled || !t || this.busy) return;
+        // Only recover replies linked to this stage. Never credit unrelated background output.
+        let changed = false;
+        for (let i = t.nextFloor; i < ctx.chat.length; i++) {
+            const m = ctx.chat[i];
+            if (!validFloor(m)) continue;
+            const key = m.extra?.[KEY]?.cycleKey || ctx.chat[i - 1]?.extra?.[KEY]?.anchorId
+                || Object.keys(s.cycles).find(k => s.cycles[k].floorStart === i && s.cycles[k].status === 'pending');
+            const c = s.cycles[key];
+            if (!c?.event || c.skipRecovery || c.floorStart !== i ||
+                !(c.storyId === t.id || c.majorId === t.id || (c.progressionId === t.id && c.progressionStage === t.stageIndex))) continue;
+            m.extra ||= {};
+            m.extra[KEY] = { ...m.extra[KEY], cycleKey: key };
+            c.status = 'consumed';
+            if (s.pendingEvent?.cycleKey === key) s.pendingEvent = null;
+            this.advanceTrack(ctx, s, c, m, i, key);
+            changed = true;
+            if (activeTrack(s) !== t) break;
+        }
+        if (changed) {
+            this.save(ctx, s);
+            if (this.run?.metadata === ctx.chatMetadata && s.cycles[this.run.cycleKey]?.status === 'consumed') {
+                this.run.completed = true; this.clear();
+                this.defer(() => { if (!this.busy && !this.disposed && this.context().chatMetadata === ctx.chatMetadata) void this.refill(); });
+            }
+        }
+    }
     eventInjection(event, s, ctx) {
-        if (s.storyMode && s.storyEpisode) return [event?.storyContinuation ? '' : hiddenPrompt(event, s.directorPreset, ctx), storyInjection(s.storyEpisode)].filter(Boolean).join('\n\n');
+        if (s.storyMode && s.storyEpisode) return [event?.storyContinuation ? '' : hiddenPrompt(event, s.directorPreset, ctx), storyInjection(s.storyEpisode), endingPrompt(s.storyEpisode)].filter(Boolean).join('\n\n');
         const ordinary = event?.majorContinuation || event?.progressionContinuation ? '' : hiddenPrompt(event, s.directorPreset, ctx);
-        return [ordinary, majorInjection(s.majorEvent), progressionInjection(s.progression)].filter(Boolean).join('\n\n');
+        return [ordinary, majorInjection(s.majorEvent), progressionInjection(s.progression), endingPrompt(activeTrack(s))].filter(Boolean).join('\n\n');
     }
     confirmEvent() {
         const ctx = this.context(), s = this.state(ctx), pending = s?.pendingEvent;
         if (!s?.enabled || s.diceMode === 'instant' || !s.progressionMode || !pending || pending.confirmed || this.busy || this.fill || this.discussion?.guideTask) return false;
         if (!s.progression) s.progression = { id: this.makeId(), root: { ...pending.event }, event: { ...pending.event },
-            mechanismVersion: 2, cycles: s.progressionCycles, duration: s.progressionCycles * 3, remaining: s.progressionCycles * 3,
+            mechanismVersion: 2, cycles: s.progressionCycles, stageDuration: s.stageTurns, duration: s.stageTurns, remaining: s.progressionCycles * s.stageTurns,
             stageIndex: 0, stageRemaining: 0, awaitingNext: false, started: false, revision: 0 };
+        if (!s.progression.started || s.progression.event.id !== pending.event.id) {
+            s.progression.event = { ...pending.event };
+            this.beginTrack(ctx, s, s.progression);
+        }
         pending.confirmed = true; pending.progressionId = s.progression.id;
         pending.injection = this.eventInjection(pending.event, s, ctx);
         const cycle = s.cycles[pending.cycleKey];
@@ -345,10 +435,12 @@ export class Director {
         const event = choose(s.eventPool, this.rng);
         if (!event) return false;
         event.status = 'pending'; s.eventPool = s.eventPool.filter(candidate => candidate.id !== event.id);
-        direction.stageIndex++; direction.stageRemaining = 3; direction.awaitingNext = false;
+        direction.stageIndex++; direction.stageRemaining = direction.stageDuration; direction.awaitingNext = false;
+        direction.event = { ...event }; direction.duration = direction.stageDuration = s.stageTurns;
+        this.beginTrack(ctx, s, direction);
         s.pendingEvent = { cycleKey: null, event, confirmed: true, progressionId: direction.id,
             injection: this.eventInjection(event, s, ctx) };
-        this.trace('推进事件抽取', 'success', '已自动抽取相关后续；本事件持续三个成功正文回合，不自动发送主聊天。',
+        this.trace('推进事件抽取', 'success', '已自动抽取相关后续；按当前收尾方式推进，不自动发送主聊天。',
             { eventId: event.id, stage: direction.stageIndex, cycles: direction.cycles });
         this.save(ctx, s); return true;
     }
@@ -391,6 +483,7 @@ export class Director {
         this.discussion?.guideTask?.controller.abort();
         if (this.discussion) this.discussion.guideTask = null;
         s.eventPool = []; s.poolGenerated = false; s.refillAttempt = null; s.refillStopped = false; s.generationFailure = null;
+        this.beginTrack(ctx, s, s.majorEvent);
         this.trace('重大事件开始', 'success', '已抽取重大事件，切换为相关事件池；成功正文回复后计时。', { duration: s.majorEventTurns });
         return true;
     }
@@ -548,6 +641,7 @@ export class Director {
         this.diagnosticRun = { id: this.diagnostics?.begin() || '', eligible: false, intercepted: false, observed: false, injected: false, consumed: false };
         this.trace('主 AI 生成开始', 'info', '收到酒馆的真实生成通知。', { generationType: type });
         this.clear();
+        if (!REPLAY.has(type)) this.restoreTrack();
         this.busy = true;
         const ctx = this.context(), s = this.state(ctx);
         this.trace('当前连接', 'info', '记录当前主生成使用的 API 类型；地址与密钥不写入日志。', { mainApi: ctx?.mainApi });
@@ -692,8 +786,16 @@ export class Director {
         run.cycleKey = key;
         if (cycle.status === 'consumed' && !REPLAY.has(type)) { this.trace('注入条件', 'skip', '此回合事件已经使用，正常生成不重复注入。'); return; }
         if (cycle.event) {
+            if (cycle.status === 'pending' && activeTrack(s)) {
+                cycle.floorStart = ctx.chat.length; cycle.skipRecovery = false;
+                cycle.injection = this.eventInjection(cycle.event, s, ctx);
+                const track = activeTrack(s);
+                cycle.closing = track.stageIndex !== 0 && track.turns + 1 >= track.duration;
+                this.trace('收尾提示', 'info', cycle.closing ? (track.ending === 'smart' ? '本轮已加入建议收尾提示。' : '本轮已加入定回合收尾提示。') : '本轮正常推进。', { closing: cycle.closing });
+            }
             this.trace('调用注入接口', 'info', '准备将本轮事件写入酒馆扩展提示词。');
             this.inject(cycle.injection || hiddenPrompt(cycle.event)); run.injected = true;
+            if (cycle.status === 'pending' && activeTrack(s)) this.save(ctx, s);
             if (this.diagnosticRun) this.diagnosticRun.injected = true;
         } else this.trace('注入结果', 'skip', '本轮没有安排事件，不添加隐藏提示词。');
     }
@@ -706,9 +808,9 @@ export class Director {
         const cycle = live ? s.cycles[run.cycleKey] : null;
         const pending = s.pendingEvent && (!s.progressionMode || s.pendingEvent.confirmed) ? s.pendingEvent : null;
         const current = cycle?.event && (cycle.status !== 'consumed' || REPLAY.has(run.type)) ? cycle : pending
-            || (s.storyEpisode ? { event: s.storyEpisode.event, injection: storyInjection(s.storyEpisode) } : null)
-            || (s.progression?.started && !s.progression.awaitingNext ? { event: progressionTurnEvent(s.progression), injection: progressionInjection(s.progression) } : null)
-            || (s.majorEvent ? { event: majorTurnEvent(s.majorEvent), injection: majorInjection(s.majorEvent) } : null);
+            || (s.storyEpisode ? { event: s.storyEpisode.event, injection: this.eventInjection({ storyContinuation: true }, s, ctx) } : null)
+            || (s.progression?.started && !s.progression.awaitingNext ? { event: progressionTurnEvent(s.progression), injection: this.eventInjection(progressionTurnEvent(s.progression), s, ctx) } : null)
+            || (s.majorEvent ? { event: majorTurnEvent(s.majorEvent), injection: this.eventInjection(majorTurnEvent(s.majorEvent), s, ctx) } : null);
         return { owner: s.owner, metadata: ctx.chatMetadata, enabled: s.enabled, run: live ? run : null,
             forced: s.forceInjection, injection: current?.event ? (current.injection || hiddenPrompt(current.event, s.directorPreset, ctx)) : '',
             event: current?.event || null };
@@ -725,12 +827,16 @@ export class Director {
         } else {
             run.transportPending = Math.max(0, run.transportPending - 1);
             if (phase === 'complete') run.transportSucceeded = true;
+            const cycle = s.cycles[run.cycleKey];
+            if (cycle && !run.transportPending) cycle.skipRecovery = !run.transportSucceeded;
             if (run.deferredReply && run.transportSucceeded) {
                 const reply = run.deferredReply; run.deferredReply = null;
                 // Host may emit MESSAGE_RECEIVED before the transport reader finishes.
                 this.receive(reply.id, reply.type);
             } else if (!run.transportPending && run.ended) {
-                this.busy = false; this.changed();
+                this.busy = false;
+                if (run.transportSucceeded) this.restoreTrack();
+                this.changed();
             }
         }
     }
@@ -755,12 +861,14 @@ export class Director {
         run.completed = true;
         if ((!s.forceInjection && run.ownershipUncertain) || run.requestStatus === 'missing'
             || (run.injected && (run.overlapped || run.requestFinal) && run.requestStatus !== 'present')) {
+            if (s.cycles[run.cycleKey]) s.cycles[run.cycleKey].skipRecovery = true;
             this.trace('事件保留', 'warn', '主回复已完成，但并发请求归属或事件进入请求的情况未确认；保留待用事件，不标记为已使用。');
             this.clear(); this.busy = false; this.save(ctx, s); return;
         }
         if (!run.cycleKey) { this.clear(); this.busy = false; return; }
         const c = s.cycles[run.cycleKey];
         if (!c || (c.event && !run.injected)) { this.trace('回复确认', 'warn', '缺少本轮事件记录，或事件没有执行注入；不消费事件。'); return; }
+        if (activeTrack(s) && !validFloor(m)) { run.completed = false; return; }
         m.extra ||= {};
         m.extra[KEY] = { ...(m.extra[KEY] || {}), cycleKey: run.cycleKey };
         if (Array.isArray(m.swipe_info) && m.swipe_info[m.swipe_id]) {
@@ -773,44 +881,14 @@ export class Director {
                 s.fixedRoundProgress = (s.fixedRoundProgress + 1) % s.fixedRoundInterval;
             }
             if (c.event) { c.event.status = 'consumed'; if (!c.event.majorContinuation && !c.event.progressionContinuation && !c.event.storyContinuation) s.recentEvent = { ...c.event }; }
-            if (s.storyMode) this.story.received(ctx, s, c, m);
+
             if (c.guideId && s.discussion.guide?.id === c.guideId) {
                 s.discussion.lastUsed = '已使用'; s.discussion.guide = null;
                 this.discussion?.guideTask?.controller.abort();
             }
             if (s.pendingEvent?.cycleKey === run.cycleKey && (!s.progressionMode
                 || (s.pendingEvent.confirmed && s.pendingEvent.event.id === c.event?.id))) s.pendingEvent = null;
-            if (c.majorId && s.majorEvent?.id === c.majorId) {
-                s.majorEvent.started = true; delete s.majorEvent.previousPool;
-                s.majorEvent.remaining--;
-                if (!s.majorEvent.remaining) this.clearMajor(ctx, s, { reason: '持续回合已到期' });
-                else this.trace('重大事件计时', 'info', '确认新的成功正文回合，重大事件剩余回合减一。', { remaining: s.majorEvent.remaining });
-            }
-            if (c.progressionId && s.progression?.id === c.progressionId && c.progressionStage === s.progression.stageIndex) {
-                const direction = s.progression;
-                if (!c.event.progressionContinuation) {
-                    direction.event = { ...c.event };
-                }
-                if (!direction.started) {
-                    direction.started = true; direction.awaitingNext = true;
-                } else {
-                    direction.stageRemaining--; direction.remaining--;
-                    if (!direction.stageRemaining) direction.awaitingNext = true;
-                }
-                if (direction.awaitingNext) {
-                    direction.revision++;
-                    this.cancelFill(); s.eventPool = []; s.poolGenerated = false; s.refillAttempt = null;
-                    s.refillStopped = false; s.generationFailure = null; s.error = '';
-                    this.discussion?.guideTask?.controller.abort();
-                    if (this.discussion) this.discussion.guideTask = null;
-                    if (s.discussion.guide) { s.discussion.guide.pool = []; s.discussion.guide.progressionFocus = ''; }
-                    this.trace('推进阶段完成', 'success', '首次方向生效或三回合阶段完成；准备相关池，再自动抽取下一个事件。',
-                        { eventId: c.event.id, remaining: direction.remaining });
-                }
-                if (!direction.remaining) this.clearProgression(ctx, s, { reason: '推进回合已到期' });
-                else this.trace('事件推进计时', 'info', '新的成功正文回合已计入；重生成不会重复扣回合。',
-                    { stage: direction.stageIndex, stageRemaining: direction.stageRemaining, cycles: direction.cycles, remaining: direction.remaining });
-            }
+            this.advanceTrack(ctx, s, c, m, Number(messageId), run.cycleKey);
         }
         if (this.diagnosticRun) this.diagnosticRun.consumed = true;
         this.trace('主 AI 回复完成', 'success', c.event ? '收到完整回复，本轮事件已使用；这不代表模型一定遵循了事件。' : '收到完整回复，本轮没有事件。');
@@ -825,7 +903,11 @@ export class Director {
         if (this.state()?.forceInjection && this.run && !this.run.completed && !this.run.stopped) {
             this.run.ended = true;
             this.trace('生成结束通知', 'info', '结束通知不替代实际请求完成；待用事件继续保留。', { activeRequests: this.run.transportPending });
-            if (!this.run.transportPending) { this.busy = false; this.changed(); }
+            if (!this.run.transportPending) {
+                this.busy = false;
+                if (this.run.transportSucceeded) this.restoreTrack();
+                this.changed();
+            }
             return;
         }
         if (!type && this.busy && this.run?.overlapped && !this.run.completed && !this.run.signal?.aborted
@@ -836,6 +918,7 @@ export class Director {
         if (this.diagnosticRun?.injected && !this.diagnosticRun.observed) this.trace('请求检测', 'warn', '事件已调用注入接口，但未收到可检测的请求组装通知；无法确认事件是否进入主 AI 请求。');
         this.trace('生成结束', 'info', this.diagnosticRun?.consumed ? '生成结束，事件处理已完成。' : '生成结束；没有确认到完整回复，已选事件不会在此步骤标记为已使用。');
         this.clear(); this.busy = false;
+        if (this.run?.injected && this.run.requestStatus !== 'missing' && !this.run.ownershipUncertain) this.restoreTrack();
         this.defer(() => { if (!this.busy && !this.disposed) void this.refill(); });
     }
     stop(force = false, type) {
@@ -845,19 +928,37 @@ export class Director {
             this.trace('并发停止通知', 'skip', '停止通知无法确认属于主请求，不停止当前主回合；主请求自己的取消信号和用户停止按钮仍有效。'); return;
         }
         this.trace('生成停止', 'warn', '主生成被停止；清除当前注入，保留未成功使用的事件安排。');
-        if (this.run) this.run.stopped = true; this.clear(); this.busy = false;
+        if (this.run) {
+            this.run.stopped = true;
+            const cycle = this.run.metadata?.[KEY]?.cycles?.[this.run.cycleKey];
+            if (cycle) cycle.skipRecovery = true;
+        }
+        this.clear(); this.busy = false;
     }
     switchChat() {
         this.trace('切换聊天', 'info', '切换聊天，取消旧请求并清除当前隐藏提示词。', {}, undefined, '');
         this.discussion?.cancel();
         this.runAbortCleanup?.(); this.runAbortCleanup = null; this.backgroundSeen = false;
         this.cancelFill(); this.clear(); this.run = null; this.busy = false;
+        this.restoreTrack();
         if (!this.syncDoupoMode()) this.changed();
         // No automatic API request merely from browsing between conversations.
     }
     invalidate(reason, messageId) {
         const ctx = this.context(), s = this.state(ctx);
         if (!s?.enabled) return;
+        const t = activeTrack(s);
+        if (reason === 'delete' && t && !(this.run && REPLAY.has(this.run.type))) {
+            const keys = new Set(t.floors.map(f => f.key));
+            t.floors = [];
+            for (let i = 0; i < ctx.chat.length; i++) {
+                const key = ctx.chat[i]?.extra?.[KEY]?.cycleKey;
+                if (keys.delete(key)) t.floors.push({ id: i, key });
+            }
+            t.turns = t.baseTurns + t.floors.length; t.nextFloor = ctx.chat.length;
+            if (t === s.majorEvent) t.remaining = Math.max(1, t.duration - t.turns);
+            if (t === s.progression) t.stageRemaining = Math.max(0, t.duration - t.turns);
+        }
         this.trace('聊天内容变化', 'info', '收到楼层变化通知；刷新候选池，保留已手动选定的待用事件和进行中的回合。', { notificationType: reason });
         // Regenerate deletes the prior assistant before its interceptor. Keep the bound decision.
         if (reason === 'delete' && this.run && REPLAY.has(this.run.type) && this.run.metadata === ctx.chatMetadata) return;

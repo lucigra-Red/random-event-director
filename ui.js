@@ -19,10 +19,16 @@ export function mountUI(director, context, doc = document) {
         <div class="red-actions"><button type="button" class="menu_button" data-action="story-index">重建剧情索引</button><button type="button" class="menu_button" data-action="story-end">结束当前剧情</button></div>
         ${settingHelp('剧情世界书', '<p>首次手动读取，由副AI给全部关联条目标注剧情日期或时间范围，包括停用条目。生成池时，有正文日期就读取就近剧情；没有日期就自动预览当前主提示词，根据实际注入的剧情或卷章生成。人物与基础设定作为通用资料。</p><p>无日期时会自动使用提示词预览，无需另开“提示词参考”，不会发送主AI请求。预览受读取字数上限约束；组装失败时停止并提示原因。只识别EJS，不执行它。旧阶段索引或世界书条目变化后需重新读取。</p>')}
       </div></section>
+      <section class="red-settings-section"><h3>事件追踪与收尾</h3><div class="red-settings-content">
+        <label class="red-column">事件追踪栏<select class="text_pole" data-setting="trackerDisplay"><option value="auto">7 秒后收起</option><option value="always">始终显示</option><option value="hidden">完全隐藏</option></select></label>
+        <label class="red-column">事件结束方式<select class="text_pole" data-setting="endingMode"><option value="fixed">定回合收尾</option><option value="smart">智能判断收尾</option></select></label>
+        ${settingHelp('事件收尾', '<p>定回合模式在最后一轮要求收尾。智能模式由主 AI 在首行判断，可提前结束，达到预计回合后会提醒收尾。没有完成标记时仍会继续推进。</p><p>设置在下个事件或阶段生效。普通推进的起始方向在首次有效回复后进入后续阶段。</p>')}
+        <div class="red-settings-grid">${[['stageTurns','每个后续'],['majorEventTurns','重大事件'],['storyTurns','黄昏剧情'],['doupoTurns','斗破剧情']].map(([key,label]) => `<label class="red-column">${label}（回合）<input class="text_pole" type="number" min="1" max="20" data-setting="${key}"></label>`).join('')}</div>
+      </div></section>
       <section class="red-settings-section"><h3>触发与推进</h3><div class="red-settings-content">
         <label class="red-primary-toggle"><input type="checkbox" data-setting="enabled"> <span data-role="enabled-label">开启本聊天的随机事件导演</span></label>
         <div class="red-setting-row"><label><input type="checkbox" data-setting="progressionMode"> 事件推进模式</label>
-        ${settingHelp('事件推进模式', '<p>先抽取并确认一个起始事件。主聊天成功回复后，生成相关池并自动抽取后续；每个后续持续 3 个成功回复回合，再生成池并抽取下一个。默认推进 5 个后续事件，也可主动结束。</p><p>复用所选导演预设；失败、重生成和暂停不推进计数，此模式暂停概率和固定回合自动抽取。</p>')}</div>
+        ${settingHelp('事件推进模式', '<p>先抽取并确认一个起始事件。主聊天成功回复后，生成相关池并自动抽取后续；每个后续按设置收尾，再生成池并抽取下一个。默认推进 5 个后续事件，也可主动结束。</p><p>复用所选导演预设；失败、重生成和暂停不推进计数，此模式暂停概率和固定回合自动抽取。</p>')}</div>
         <div class="red-setting-field red-conditional-setting" data-role="progression-settings" hidden><label class="red-column">后续事件轮数<input class="text_pole" type="number" min="1" max="20" data-setting="progressionCycles"></label></div>
         <div class="red-setting-row"><label><input type="checkbox" data-setting="fixedRoundEnabled"> 固定回合随机</label>
         ${settingHelp('固定回合随机', '<p>按设定回合数触发，关闭后恢复概率触发。完整回复后计数，重生成和后台请求不重复计数。</p>')}</div>
@@ -50,8 +56,6 @@ export function mountUI(director, context, doc = document) {
         <div class="red-setting-field"><label class="red-column">事件池目标数量<input class="text_pole" type="number" min="1" max="20" data-setting="targetCount"></label></div>
         <div class="red-setting-field"><label class="red-column">事件池更新上限（回合）<input class="text_pole" type="number" min="5" max="10" data-setting="expiryTurns"></label>
         ${settingHelp('事件池更新上限', '<p>每批事件池在 5 回合至设置上限之间随机选定更新回合，最多 10 回合更新一次。</p><p>到期前用完不自动补充，掷骰也不会提前补池；可手动更新事件池。到期时未用完的候选也会更新，已抽取的事件保留。</p>')}</div>
-        <div class="red-setting-field"><label class="red-column">重大事件持续回合<input class="text_pole" type="number" min="1" max="20" data-setting="majorEventTurns"></label>
-        ${settingHelp('重大事件持续回合', '<p>默认持续 5 个成功回复回合，期间使用相关事件池，最后一回合尝试自然收尾。到期或手动结束后恢复普通池。</p><p>失败和同一回合重生成不重复计数。修改持续回合只影响之后抽取的重大事件。</p>')}</div>
         <div class="red-setting-field"><label><input type="checkbox" data-setting="unlimitedGenerationTime"> 副 AI 生成不限时</label>
         <label class="red-column" data-role="timeout-field" hidden>最多等待（秒）<input id="red-ai-timeout" class="text_pole" type="number" min="5" max="600" data-setting="timeoutSeconds"></label>
         ${settingHelp('副 AI 生成时间', '<p>默认勾选“不限时”，等待生成完成，可手动停止。取消勾选后按填写的秒数限制，范围为 5～600 秒。</p><p>适用于事件生成、小窗讨论和世界书首次读取；API 服务自身的超时限制仍有效。</p>')}</div>
