@@ -5,6 +5,25 @@ import { inheritDefaultCopy } from './preset-adaptation.js';
 export { chatIdentity };
 import { plays, currentPlay } from './play-styles.js';
 export const KEY = 'random_event_director_v1';
+// 2.x and 3.0.0 both wrote version: 1. These fields only appeared in 3.0.
+export function hasV3Data(state) {
+    return typeof state?.smartExtract === 'boolean' || typeof state?.allowCrises === 'boolean'
+        || state?.storyIndex?.version === 3 || Array.isArray(state?.storyDraft?.batches);
+}
+function clearOldTurnMarkers(chat) {
+    let changed = false;
+    function clear(row) {
+        if (row?.extra && Object.hasOwn(row.extra, KEY)) {
+            delete row.extra[KEY];
+            changed = true;
+        }
+    }
+    for (const message of chat) {
+        clear(message);
+        if (Array.isArray(message?.swipe_info)) message.swipe_info.forEach(clear);
+    }
+    return changed;
+}
 export const DEFAULTS = Object.freeze({ enabled: false, smartExtract: true, triggerProbability: 25, fixedRoundEnabled: false, fixedRoundInterval: 5, targetCount: 10,
     refillThreshold: 2, expiryTurns: 5, feimu: false, feimuLevel: 'balanced', majorEventTurns: 5, stageTurns: 3, storyTurns: 5, doupoTurns: 5, endingMode: 'fixed', trackerDisplay: 'auto', diceMode: 'pool', storyMode: false, storyManual: false, progressionMode: false, progressionCycles: 5, contextMessages: 16, includeHiddenMessages: false, useMainPromptContext: false, hideDice: false,
     allowCrises: true, showArrivals: true,
@@ -140,11 +159,16 @@ export class Director {
         const owner = chatIdentity(ctx);
         if (!owner) return null;
         let state = ctx.chatMetadata[KEY];
-        if (!state || state.version !== 1 || state.owner !== owner) {
-            state = { ...config({ ...ctx.extensionSettings?.[DEFAULT_SETTINGS_KEY], ...state }), version: 1, owner, eventPool: [], cycles: {}, pendingEvent: null,
+        const legacy = !hasV3Data(state);
+        if (legacy || state.version !== 1 || state.owner !== owner) {
+            const reset = legacy && Object.hasOwn(ctx.chatMetadata, KEY);
+            const clearedTurns = legacy && clearOldTurnMarkers(ctx.chat);
+            const defaults = ctx.extensionSettings?.[DEFAULT_SETTINGS_KEY];
+            state = { ...config(legacy ? defaults : { ...defaults, ...state }), version: 1, owner, eventPool: [], cycles: {}, pendingEvent: null,
                 recentEvent: null, majorEvent: null, progression: null, poolFocusId: '', fixedRoundProgress: 0, eventPoolGenerationTurn: 0, poolGenerated: false, refillAttempt: null, refillStopped: false, generationFailure: null, error: '' };
             ctx.chatMetadata[KEY] = state;
             inheritDefaultCopy(ctx, state.headerPreset?.nativePresetName);
+            if (reset || clearedTurns) this.saveReset(ctx, owner, clearedTurns);
         }
         if (!Array.isArray(state.eventPool) || !state.cycles || typeof state.cycles !== 'object' || Array.isArray(state.cycles)) {
             throw new Error('聊天中的随机事件状态损坏；请关闭插件并重置状态');
@@ -259,6 +283,16 @@ export class Director {
     }
     trace(stage, status, message, details = {}, owner, runId = this.diagnosticRun?.id || '') {
         try { this.diagnostics?.record(stage, status, message, details, { owner, runId }); } catch { /* optional diagnostics */ }
+    }
+    saveReset(ctx, owner, clearedTurns) {
+        const current = this.context();
+        if (this.disposed || ctx.chatMetadata !== current?.chatMetadata || owner !== chatIdentity(current)) return;
+        // Luker can save metadata alone. Changes to message/swipe extras need the chat writer.
+        const failed = error => this.log('[随机事件导演] 初始化保存失败', error);
+        try {
+            const saved = clearedTurns && ctx.saveChat ? ctx.saveChat() : this.persist(ctx);
+            Promise.resolve(saved).catch(failed);
+        } catch (error) { failed(error); }
     }
     save(ctx, state) {
         if (this.disposed || ctx.chatMetadata !== this.context()?.chatMetadata || state.owner !== chatIdentity(this.context())) return;

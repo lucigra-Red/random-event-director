@@ -1,4 +1,4 @@
-import { Director, uuid } from './engine.js';
+import { Director, uuid, KEY, DEFAULT_SETTINGS_KEY, hasV3Data } from './engine.js';
 import { PresetLibrary } from './presets.js';
 import { HeaderLibrary } from './headers.js';
 import { ConnectionSettings } from './connections.js';
@@ -15,12 +15,37 @@ import { PromptPreview } from './main-prompt.js';
 const PROMPT_KEY = 'random_event_director_one_turn';
 const INSTANCE_KEY = '__randomEventDirectorV1';
 
+// A single release boundary, independent of later patch/version checks.
+const RESET_301 = 'random_event_director_reset_301';
+function initializeSettings(ctx) {
+    const settings = ctx.extensionSettings;
+    if (!settings || settings[RESET_301] === true) return;
+    const defaults = settings[DEFAULT_SETTINGS_KEY];
+    const chat = ctx.chatMetadata?.[KEY];
+    // Pinned copies, adaptation records and resumable tours first shipped in 3.0.
+    const alreadyV3 = hasV3Data(defaults) || hasV3Data(chat) || settings.random_event_director_preset_copies_v1
+        || settings.random_event_director_preset_adaptations_v1 || settings.random_event_director_tour_step;
+    // Without version evidence, defer shared preferences until a chat is opened.
+    if (!alreadyV3 && !defaults && !chat && !settings.random_event_director_headers_v1 && !ctx.chatId && !ctx.getCurrentChatId?.()) return;
+    if (!hasV3Data(defaults)) delete settings[DEFAULT_SETTINGS_KEY];
+    if (!alreadyV3) {
+        delete settings.random_event_director_headers_v1;
+        delete settings.random_event_director_discussion_preferences_v1;
+        delete settings.random_event_director_workspace_ui_v1;
+        delete settings.random_event_director_updates_v1;
+        delete settings.random_event_director_tour_v1;
+    }
+    settings[RESET_301] = true;
+    ctx.saveSettingsDebounced?.();
+}
+
 export function install(host = globalThis.SillyTavern, doc = globalThis.document) {
     if (!host?.getContext) throw new Error('随机事件导演需要标准 SillyTavern.getContext()');
     globalThis[INSTANCE_KEY]?.dispose();
     const context = () => host.getContext();
     const ctx = context(), bus = ctx.eventSource, events = ctx.eventTypes;
     if (!bus?.on || !events?.GENERATION_STARTED || !ctx.setExtensionPrompt) throw new Error('酒馆缺少生成事件或隐藏提示词接口');
+    initializeSettings(ctx);
     let ui, requestTrace, injectionActive = false;
     const diagnostics = new Diagnostics(context);
     const presets = new PresetLibrary({ storage: () => context().extensionSettings,
@@ -95,9 +120,10 @@ export function install(host = globalThis.SillyTavern, doc = globalThis.document
     };
     globalThis.randomEventDirectorInterceptor = interceptor;
     const refreshUI = () => { if (!ui) ui = mountUI(director, context, doc); ui?.refresh(); };
-    listen('APP_READY', () => { director.restoreTrack(); refreshUI(); rearmOutgoing(); });
-    listen('CHAT_CHANGED', () => { director.switchChat(); refreshUI(); });
-    listen('CHAT_LOADED', () => { director.switchChat(); refreshUI(); });
+    listen('APP_READY', () => { initializeSettings(context()); director.restoreTrack(); refreshUI(); rearmOutgoing(); });
+    const onChat = () => { initializeSettings(context()); director.switchChat(); refreshUI(); };
+    listen('CHAT_CHANGED', onChat);
+    listen('CHAT_LOADED', onChat);
     listen('GENERATION_STARTED', (...args) => { director.start(...args); rearmOutgoing(); ui?.refresh(); });
     listen('GENERATION_STOPPED', (...args) => { director.stop(false, eventGenerationType(args)); ui?.refresh(); });
     listen('GENERATION_ENDED', (...args) => { director.end(eventGenerationType(args)); ui?.refresh(); });
@@ -208,6 +234,8 @@ export function install(host = globalThis.SillyTavern, doc = globalThis.document
     if (!events.GENERATE_AFTER_DATA) diagnostics.record('宿主兼容性', 'warn', '酒馆没有提供主请求组装事件；部分注入检测不可用，不能据此判定注入失败。', {}, { owner: null });
     if (!bus.makeLast) diagnostics.record('宿主兼容性', 'warn', '宿主没有监听顺序调整接口；发送前整理仍可运行，但无法确保排在后加载的扩展之后。', {}, { owner: null });
     rearmOutgoing();
+    if (ctx.extensionPrompts?.[PROMPT_KEY]?.value) director.clear();
+    if (ctx.chatMetadata?.[KEY] && !hasV3Data(ctx.chatMetadata[KEY])) director.state(ctx);
     refreshUI();
     function dispose() {
         promptPreview.cancel();
