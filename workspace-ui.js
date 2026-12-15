@@ -45,11 +45,12 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
       </div><div class="red-pool-view" data-page="pool" hidden><div class="red-page-heading"><span class="red-eyebrow">当前聊天 · 可能剧透</span><h2>完整事件池</h2><p data-window-role="pool-count"></p></div><div class="red-window-actions"><button type="button" data-window="regenerate-pool">重新生成</button></div><p class="red-help">重新生成会废弃普通候选池并重新生成，已抽取事件保留。</p><p class="red-event-notice" data-window-role="pool-notice" role="status"></p><div data-window-role="pool-list"></div><button type="button" data-view="events">返回随机事件</button></div><div class="red-settings-view" data-page="settings" hidden><div class="red-page-heading"><span class="red-eyebrow">让初月更懂你的故事</span><h2>导演设置</h2><button type="button" class="menu_button" data-tour-start>新手引导</button></div><p class="red-settings-intro">配置副 AI、预设与随机事件。API 连接和预设库可共用，当前聊天的选择独立保存。</p></div><div class="red-diagnostics-view" data-page="logs" hidden></div>`;
     const diceDock = doc.createElement('div'); diceDock.id = 'red_director_dice_dock';
     diceDock.innerHTML = `<aside id="red_director_dock_status" class="red-major-status" data-major-card hidden aria-labelledby="red_director_dock_status_label">
-        <button type="button" class="red-track-head" aria-expanded="false"><small id="red_director_dock_status_label"></small><span data-major-role="turns"></span><strong data-major-role="title"></strong></button>
-        <p class="red-story-card-hook" hidden></p><button type="button" data-major-action="end" hidden>结束当前事件</button>
+        <div class="red-story-card-head"><span class="red-story-card-seal" aria-hidden="true"><i>☾</i></span><div><small id="red_director_dock_status_label">重大事件</small><strong data-major-role="title"></strong></div></div>
+        <p class="red-story-card-hook" hidden></p>
+        <div class="red-story-card-foot"><span data-major-role="turns" aria-live="polite"></span><button type="button" data-major-action="end">结束重大事件</button></div>
         <div class="red-story-countdown" hidden aria-hidden="true"><span></span></div>
         </aside>
-        <button type="button" class="red-story-progress-toggle" hidden aria-controls="red_director_dock_status" aria-expanded="false" aria-label="查看剧情进度"><span aria-hidden="true">☾</span><b></b></button>
+        <button type="button" class="red-story-progress-toggle" hidden aria-controls="red_director_dock_status" aria-expanded="false" aria-label="查看剧情进度"><span aria-hidden="true">☾</span></button>
         <button type="button" class="red-floating-die" aria-label="投掷十面骰，启用一个事件">${D10}</button><span class="red-dice-feedback" role="status" aria-live="polite"></span>`;
     const storyCue = doc.createElement('div'); storyCue.id = 'red_director_story_cue'; storyCue.hidden = true;
     storyCue.setAttribute('role', 'status'); storyCue.textContent = '新剧情触发';
@@ -104,10 +105,6 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
     const floatingDie = diceDock.querySelector('.red-floating-die'), diceFeedback = diceDock.querySelector('.red-dice-feedback');
     const dockStatusCard = diceDock.querySelector('[data-major-card]');
     const storyProgressButton = diceDock.querySelector('.red-story-progress-toggle');
-    const tracker = doc.createElement('div'); tracker.id = 'red_event_tracker'; tracker.hidden = true;
-    tracker.append(dockStatusCard, storyProgressButton); doc.body.append(tracker);
-    const trackHead = tracker.querySelector('.red-track-head'), trackEnd = tracker.querySelector('[data-major-action]');
-    let showDetails = false;
     const storyHook = dockStatusCard.querySelector('.red-story-card-hook');
     const storyCountdown = dockStatusCard.querySelector('.red-story-countdown');
     const storyCountdownFill = storyCountdown.querySelector('span');
@@ -163,8 +160,8 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
             return;
         }
         storyProgressFade = dockStatusCard.animate([
-            { opacity: 1, transform: 'translateX(0)' },
-            { opacity: 0, transform: 'translateX(14px)' },
+            { opacity: 1, transform: 'translateY(0)' },
+            { opacity: 0, transform: 'translateY(6px)' },
         ], { duration: 220, easing: 'ease-in-out', fill: 'forwards' });
         storyProgressFade.onfinish = () => {
             resetStoryProgress();
@@ -197,13 +194,9 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
                 { opacity: 0, clipPath: 'inset(0)' },
             ], { duration: STORY_CUE_DURATION, easing: 'linear', fill: 'both' });
         }
-        storyCueTimer = doc.defaultView.setTimeout(() => {
-            hideStoryCue();
-            if (!disposed) refresh();
-        }, STORY_CUE_DURATION);
+        storyCueTimer = doc.defaultView.setTimeout(hideStoryCue, STORY_CUE_DURATION);
     }
     function reflow() {
-        if (tracker.style.left) placeWidget(tracker);
         for (const widget of [window, diceDock]) placeWidget(widget);
         placeWidget(eventWindow, undefined, { constrain: constrainEventWindow() });
     }
@@ -352,9 +345,9 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         get('event-title').textContent = pending?.title || (state ? '让故事多一点可能' : '请先打开一个聊天');
         get('event-hint').textContent = pending ? (pending.instant ? '即时情境事件已准备。下一次主聊天使用一次；临时候选池已丢弃，普通池保留。' : state.progressionMode
             ? (needsConfirmation ? '可以查看内容、重新投掷，或确认并推进。未确认不会使用这个事件，也不会改变事件池方向。'
-                : state.progression?.stageIndex > 0 ? '后续已自动抽取，继续主聊天即可；当前事件收尾后自动抽取下一个。'
-                    : '继续主聊天；成功生效后自动生成相关池并开始后续事件。') : state.majorEvent && pending.id === state.majorEvent.id
-            ? `重大事件已准备，从首次成功回复开始计时，预计 ${state.majorEvent.duration} 回合。`
+                : state.progression?.stageIndex > 0 ? '后续已自动抽取，继续主聊天即可；同一事件展开三个成功回复回合后自动抽取下一个。'
+                    : '继续主聊天；成功生效后自动生成相关池并开始后续事件，每个后续展开三个回合。') : state.majorEvent && pending.id === state.majorEvent.id
+            ? `重大事件已准备，首次成功回复后开始计时，持续 ${state.majorEvent.duration} 回合。`
             : '事件已准备，将在对应的正常生成中生效；成功回复后结束本次注入。') : '保持自然的随机触发，或亲手掷骰，迎接一个小变化。';
         get('event-reveal').hidden = !pending; get('event-content').textContent = pending?.content || '';
         for (const confirm of [button('confirm-event'), confirmMini]) {
@@ -363,7 +356,7 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         get('event-recent').textContent = state?.recentEvent?.title || '暂无';
         window.querySelector('.red-event-footnote').textContent = state?.diceMode === 'instant'
             ? '即时情境只生成当前活动相关的候选，随机抽取一次后丢弃临时池。每次投掷额外调用副 AI；不自动抽取，不启动持续推进。' : state?.progressionMode
-            ? '骰子打开操作小窗。确认起始事件后，后续事件会依次展开；可随时暂停或结束。'
+            ? '骰子打开操作小窗。确认起始事件后，每个后续持续三个成功回复回合，默认推进五个后续；可随时暂停或结束。'
             : '骰子打开操作小窗；勾选开启后，点击框内投掷按钮抽取事件。继续主聊天时生效，不会自动发送消息。';
         const stoppedNotice = state?.refillStopped && !preparing && !actionRunning ? '事件生成已暂停。' : '';
         const failureNotice = failed ? [failure.message, failure.advice].filter(Boolean).join(' ') : '';
@@ -383,65 +376,46 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         diceDock.hidden = Boolean(director.settingsState()?.hideDice);
         const major = state?.progression || state?.majorEvent;
         const episode = storyActive ? state?.storyEpisode : null;
-        const track = episode || major;
-        const item = track?.event || (!needsConfirmation && pending);
-        const kind = episode ? (inDoupo ? 'doupo' : 'story') : state?.progression ? 'chain' : major ? 'major' : 'normal';
-        const label = episode ? storyLabel : state?.progression ? '事件推进' : major ? '重大事件' : '随机事件';
-        const stage = state?.progression;
-        const fraction = stage?.awaitingNext ? '待续' : stage?.stageIndex === 0 ? '起始' : track
-            ? (track.ending === 'smart' && track.turns >= track.duration ? track.turns + ' 回合' : track.turns + '/' + track.duration)
-            : '待生效';
-        const stageText = stage?.stageIndex ? ' · ' + stage.stageIndex + '/' + stage.cycles : '';
-        const visible = !!(item && state.enabled && state.trackerDisplay !== 'hidden');
-        const auto = visible && state.trackerDisplay === 'auto';
-        const identity = item ? JSON.stringify([currentOwner, kind, track?.id, stage?.stageIndex, item.id]) : null;
-        const progressId = visible ? JSON.stringify([identity, track?.turns, stage?.awaitingNext, auto]) : null;
-        if (storyCueEpisode !== identity || !visible) {
-            storyCueEpisode = identity;
+        const compactStory = Boolean(episode && compactViewport.matches && !diceDock.hidden);
+        const cueEpisode = episode && !diceDock.hidden ? JSON.stringify([currentOwner, episode.id]) : null;
+        if (storyCueEpisode !== cueEpisode) {
+            storyCueEpisode = cueEpisode;
             hideStoryCue();
-            if (visible && sameChat && !track?.turns && !stage?.awaitingNext) {
-                storyCue.dataset.kind = kind;
-                storyCue.textContent = '新事件发现';
-                const subtitle = doc.createElement('strong');
-                subtitle.textContent = item.title;
-                storyCue.append(subtitle);
-                showStoryCue();
-            }
+            if (cueEpisode && sameChat && episode.turns === 0 && state.enabled) showStoryCue();
         }
-        const turn = storyCue.hidden ? progressId : null;
-        if (storyProgressTurn !== turn) {
-            storyProgressTurn = turn;
-            showDetails = false;
-            if (turn && auto) showStoryProgress();
+        const progressTurn = compactStory ? JSON.stringify([currentOwner, episode.id, episode.turns]) : null;
+        if (storyProgressTurn !== progressTurn) {
+            storyProgressTurn = progressTurn;
+            if (compactStory) showStoryProgress();
             else resetStoryProgress();
         }
-        const expanded = visible && (!auto || showDetails || storyProgressTimer !== null || storyProgressFade !== null);
-        tracker.hidden = !visible || !storyCue.hidden;
-        tracker.dataset.kind = kind;
-        tracker.classList.toggle('is-detail', showDetails);
-        dockStatusCard.hidden = !expanded;
-        storyProgressButton.hidden = !visible || expanded;
-        storyProgressButton.setAttribute('aria-label', '展开' + label + '，' + fraction);
-        storyProgressButton.querySelector('b').textContent = fraction;
-        storyCountdown.hidden = !auto || showDetails;
-        storyHook.hidden = !showDetails;
-        storyHook.textContent = item?.content || '';
-        dockStatusCard.querySelector('small').textContent = label + stageText;
-        dockStatusCard.querySelector('strong').textContent = item?.title || '';
-        dockStatusCard.querySelector('[data-major-role="turns"]').textContent = fraction;
-        trackHead.setAttribute('aria-expanded', String(showDetails));
-        trackEnd.hidden = !track || !showDetails;
-        trackEnd.disabled = director.busy || actionRunning;
-        trackEnd.textContent = episode ? '结束当前剧情' : stage ? '结束事件推进' : '结束重大事件';
-        const panel = window.querySelector('[data-major-card]');
-        panel.hidden = !track;
-        panel.querySelector('small').textContent = label + stageText;
-        panel.querySelector('strong').textContent = item?.title || '';
-        panel.querySelector('[data-major-role="turns"]').textContent = (state?.enabled ? '' : '已暂停 · ') +
-            (stage?.awaitingNext ? '等待准备下一阶段' : stage?.stageIndex === 0 ? '起始事件待生效' : track ?
-                '已推进 ' + track.turns + ' 回合 · ' + (track.ending === 'smart' ? '智能收尾' : '共 ' + track.duration + ' 回合') : '');
-        panel.querySelector('button').disabled = !track || director.busy || actionRunning;
-        panel.querySelector('button').textContent = trackEnd.textContent;
+        const expanded = compactStory && (storyProgressTimer !== null || storyProgressFade !== null);
+        // Keep the die anchored as the task card opens or closes above it.
+        const wasCompact = !storyProgressButton.hidden;
+        const compactLayoutChanged = compactStory !== wasCompact
+            || (compactStory && String(expanded) !== storyProgressButton.getAttribute('aria-expanded'));
+        const anchor = compactLayoutChanged && !diceDock.hidden ? floatingDie.getBoundingClientRect() : null;
+        storyProgressButton.hidden = !compactStory;
+        storyCountdown.hidden = !compactStory;
+        const hook = episode?.event.content.trim().match(/^[^\r\n。！？!?]+[。！？!?]?/)?.[0] || '';
+        storyHook.textContent = hook;
+        storyHook.hidden = !hook;
+        storyProgressButton.setAttribute('aria-expanded', String(expanded));
+        storyProgressButton.setAttribute('aria-label', expanded ? '收起剧情进度' : '查看剧情进度');
+        const showDockStoryCard = Boolean(episode && (!compactStory || expanded));
+        diceDock.classList.toggle('red-story-compact', compactStory);
+        diceDock.classList.toggle('red-major-active', storyActive ? showDockStoryCard : Boolean(major));
+        for (const card of [window.querySelector('[data-major-card]'), dockStatusCard]) {
+            card.hidden = !major;
+            card.querySelector('small').textContent = state?.progression ? '事件推进' : '重大事件';
+            card.querySelector('[data-major-role="title"]').textContent = state?.progression && state.pendingEvent?.confirmed ? pending?.title : major?.event.title || '';
+            card.querySelector('[data-major-role="turns"]').textContent = state?.progression
+                ? `${state.enabled ? '' : '已暂停 · '}${major.started ? (major.awaitingNext ? `等待准备下个事件 · 已完成 ${major.stageIndex} / ${major.cycles} 个后续`
+                    : `第 ${major.stageIndex} / ${major.cycles} 个后续 · 本事件剩余 ${major.stageRemaining} / 3 回合`) : `起始方向待生效 · 之后推进 ${major.cycles} 个后续`}` : major
+                ? `${state.enabled ? '' : '已暂停 · '}剩余 ${major.remaining} / ${major.duration} 回合${major.started ? (major.remaining === 1 ? ' · 本轮收尾' : '') : ' · 等待首次生效'}` : '';
+            card.querySelector('button').disabled = !major || director.busy || actionRunning;
+            card.querySelector('button').textContent = state?.progression ? '结束事件推进' : '结束重大事件';
+        }
         diceFeedback.textContent = failed ? '生成失败' : (preparing || actionRunning ? '准备中…' : (pending ? (needsConfirmation ? '等待确认' : '本轮已启用') : eventNotice));
         mini('label').textContent = failed ? '生成失败 · 已暂停' : get('event-label').textContent;
         mini('title').textContent = failed ? '事件未生成成功' : (preparing || actionRunning ? '正在准备事件…' : (pending?.title || (state ? '本轮暂无事件' : '请先打开一个聊天')));
@@ -458,7 +432,7 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         retry.textContent = preparing || actionRunning ? '正在重试…' : '重试生成';
         if (storyActive) {
             const title = episode?.event.title || (state?.storyHalted ? '剧情已停止' : '等待下一段剧情');
-            const hint = episode ? `依据 ${episode.reference || episode.date || state.storyReferenceLabel || state.storyDate || '当前剧情'} · 已展开 ${episode.turns} 回合。继续主聊天，按设定方式收尾；不满意可重新投掷。`
+            const hint = episode ? `依据 ${episode.reference || episode.date || state.storyReferenceLabel || state.storyDate || '当前剧情'} · 已展开 ${episode.turns} 回合。继续主聊天，主AI会判断何时完成；不满意可重新投掷。`
                 : inDoupo && !state.enabled ? '斗破联动已开启。勾选「开启随机事件」后即可投掷。'
                     : state?.storyHalted || state?.storyManual ? '点击下方投掷，开始一段新的剧情。'
                         : inDoupo ? '已启用斗破联动，投掷时会按本局进度准备剧情。'
@@ -477,7 +451,15 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
             mini('reveal').hidden = !episode; mini('content').textContent = episode?.event.content || '';
             button('reroll').disabled = !state?.enabled || director.busy || preparing || actionRunning;
             rollMini.disabled = !state?.enabled || director.busy || preparing || actionRunning || Boolean(failure);
-
+            for (const card of [window.querySelector('[data-major-card]'), dockStatusCard]) {
+                card.hidden = card === dockStatusCard ? !showDockStoryCard : !episode;
+                card.querySelector('small').textContent = card === dockStatusCard && episode && state.enabled ? `${storyLabel} · 进行中` : storyLabel;
+                card.querySelector('[data-major-role="title"]').textContent = title;
+                const turns = `已展开 ${episode?.turns || 0} 回合${state?.enabled ? '' : ' · 已暂停'}`;
+                card.querySelector('[data-major-role="turns"]').textContent = card === dockStatusCard ? turns
+                    : `${episode?.reference || episode?.date || state?.storyReferenceLabel || state?.storyDate || '当前剧情'} · ${turns}`;
+                card.querySelector('button').textContent = '结束当前剧情'; card.querySelector('button').disabled = director.busy || actionRunning;
+            }
         }
         if (state?.enabled && (director.fill?.waitingPrompt || director.discussion?.guideTask?.waitingPrompt)) {
             const title = '正在等待酒馆组装提示词…';
@@ -486,7 +468,10 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
             mini('hint').textContent = hint;
             get('event-notice').textContent = get('pool-notice').textContent = title + hint;
         }
-
+        if (anchor) {
+            const dieRect = floatingDie.getBoundingClientRect(), dockRect = diceDock.getBoundingClientRect();
+            placeWidget(diceDock, { left: dockRect.left + anchor.left - dieRect.left, top: dockRect.top + anchor.top - dieRect.top });
+        }
         if (!failure) shownFailureId = null;
         const showFailure = failed && shownFailureId !== failure.id;
         if (showFailure) { shownFailureId = failure.id; eventWindow.hidden = false; }
@@ -587,14 +572,7 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
     const head = window.querySelector('header');
     const stopMainDrag = makeDraggable(window, head, { canDrag: () => !window.classList.contains('red-maximized') });
     const stopDiceDrag = makeDraggable(diceDock, floatingDie, { ignoreButtons: false });
-    const stopStoryProgressDrag = makeDraggable(tracker, storyProgressButton, { ignoreButtons: false });
-    const stopTrackDrag = makeDraggable(tracker, trackHead, { ignoreButtons: false });
-    trackHead.addEventListener('click', () => {
-        showDetails = !showDetails;
-        if (showDetails) resetStoryProgress();
-        else if (director.state()?.trackerDisplay === 'auto') showStoryProgress();
-        refresh();
-    });
+    const stopStoryProgressDrag = makeDraggable(diceDock, storyProgressButton, { ignoreButtons: false });
     const stopEventDrag = makeDraggable(eventWindow, eventWindow.querySelector('header'), { constrain: constrainEventWindow });
     const miniClick = event => {
         const action = event.target.closest('[data-mini-action]')?.dataset.miniAction;
@@ -627,7 +605,7 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
     floatingDie.addEventListener('click', throwDice);
     storyProgressButton.addEventListener('click', toggleStoryProgress);
     const majorEnd = () => { void eventAction('end-major'); };
-    trackEnd.addEventListener('click', majorEnd);
+    diceDock.querySelector('[data-major-action="end"]').addEventListener('click', majorEnd);
     eventWindow.addEventListener('click', miniClick);
     eventWindow.addEventListener('change', miniChange);
     doc.defaultView.addEventListener('resize', reflow);
@@ -646,12 +624,12 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         disposed = true; if (diceTimer) doc.defaultView.clearTimeout(diceTimer);
         resetStoryProgress();
         hideStoryCue(); storyCue.remove();
-        stopMainDrag(); stopDiceDrag(); stopStoryProgressDrag(); stopTrackDrag(); tracker.remove(); stopEventDrag();
+        stopMainDrag(); stopDiceDrag(); stopStoryProgressDrag(); stopEventDrag();
         doc.defaultView.removeEventListener('resize', reflow);
         compactViewport.removeEventListener('change', refresh);
         doc.defaultView.visualViewport?.removeEventListener('resize', reflow);
         doc.defaultView.visualViewport?.removeEventListener('scroll', reflow);
-        trackEnd.removeEventListener('click', majorEnd);
+        diceDock.querySelector('[data-major-action="end"]').removeEventListener('click', majorEnd);
         eventWindow.removeEventListener('click', miniClick); eventWindow.remove();
         eventWindow.removeEventListener('change', miniChange);
         floatingDie.removeEventListener('click', throwDice); diceDock.remove();

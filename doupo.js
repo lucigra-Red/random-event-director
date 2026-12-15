@@ -71,7 +71,7 @@ export async function doupoMaterials(ctx, s, signal) {
 export async function unlocked(material, send) {
     if (!material.nearby.length) return [];
     const raw = await send([{role:'system',content:'核对候选的必要前置，只判断已发生的本局事实。逐项核实全部条件，在当前仍成立、节点尚未完成且适合现在发生时才放行。原著顺序和前情仅是参考，不强制按原著途径取得同等条件。提及、计划、猜测、否定、原著预告、过去持有但后来失去，都不算满足。证据不足则省略。只返回 {"allowed":[{"id":整数,"quotes":["本局正文的逐字证据"]}]}。可返回空数组。'},
-        {role:'user',content:JSON.stringify({候选:material.nearby,本局正文:material.text,玩家近期发言仅用于排除不适用选项:material.player})}]);
+        {role:'user',content:JSON.stringify({候选:material.nearby,本局正文:material.text,玩家近期发言仅用于排除不适用选项:material.player})}],1800);
     const parsed = parseStoryJSON(raw);
     if (!Array.isArray(parsed?.allowed)) throw new Error('斗破前置核对结果格式无效');
     return material.nearby.filter(node => parsed.allowed.some(r => r?.id === node.id && Array.isArray(r.quotes)

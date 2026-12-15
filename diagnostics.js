@@ -12,7 +12,7 @@ export const bodyFailureMessages = Object.freeze({
     unobservable: '诊断未能观察到正文读取结果。',
 });
 
-const detailKeys = new Set(['startFloor', 'replyFloor', 'turns', 'closing', 'duration', 'count', 'needed', 'characters', 'contextMessages', 'probability', 'roll', 'poolCount', 'interval', 'roundProgress',
+const detailKeys = new Set(['count', 'needed', 'characters', 'contextMessages', 'probability', 'roll', 'poolCount', 'interval', 'roundProgress',
     'guideCount', 'expectedCharacters', 'scannedCharacters', 'eventFound', 'storeReadable', 'storeMatches', 'assembledHook', 'requestHook', 'truncated',
     'forceInjection', 'eventPresent', 'changed', 'httpStatus', 'durationMs', 'requestNumber', 'notificationNumber', 'activeRequests', 'samePayloadCount',
     'helperAvailable', 'scriptListAvailable', 'scriptCount', 'scriptEnabled', 'scriptWindowPresent', 'helperActiveCalls']);

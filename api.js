@@ -80,6 +80,7 @@ export async function requestModels(ctx, connection, signal, fetchImpl = globalT
 }
 
 export async function requestPool(ctx, messages, settings, signal, connection = {}) {
+    const maxTokens = Number.isInteger(settings.maxOutputTokens) ? Math.max(2200, Math.min(16000, settings.maxOutputTokens)) : 2200;
     const own = connectionConfig(connection);
     const send = (service, payload) => {
         const outbound = omitSampling(payload, own.excludeSampling);
@@ -97,7 +98,7 @@ export async function requestPool(ctx, messages, settings, signal, connection = 
     // Start with a fresh payload. Never inherit another connection's credentials, URL, body or headers.
     const payload = { chat_completion_source: 'custom', custom_url: endpoint,
         custom_include_headers: JSON.stringify({ Authorization: own.apiKey ? `Bearer ${own.apiKey}` : '' }),
-        custom_prompt_post_processing: '', model: own.model, messages, stream: false, n: 1, temperature: 0.8 };
+        custom_prompt_post_processing: '', model: own.model, messages, stream: false, max_tokens: maxTokens, n: 1, temperature: 0.8 };
     signal.throwIfAborted();
     try { return (await send(service, payload))?.content; }
     catch (e) {

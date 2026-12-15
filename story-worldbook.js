@@ -118,11 +118,12 @@ export function storyPromptKey(text) {
     return `prompt:${text.length}:${hash >>> 0}`;
 }
 export function completedStory(text) {
-    const match = String(text || '').trimStart().split(/\r?\n/, 1)[0]
-        .match(/^<!--\s*chuyue_plot_complete\s*:\s*(true|false)\s*-->\s*$/i);
+    // Only a complete trailing marker is trusted. Quoted/fenced examples are not status.
+    const body = String(text || '').replace(/```[\s\S]*?```/g, '');
+    const match = body.match(/<!--\s*chuyue_plot_complete\s*:\s*(true|false)\s*-->\s*$/i);
     return match ? match[1].toLowerCase() === 'true' : null;
 }
 export function storyInjection(episode) {
-    return `[Chuyue ongoing plot]\n当前剧情大纲：${episode.event.title}\n${episode.event.content}\n已完整展开 ${episode.turns} 回合。不要拖延已经解决或被玩家拒绝的事件。\n这是方向，不是逐项执行的大纲。依据最新正文判断进度，调整、略过失效环节或自然结束；不重复开端，不重置已解决的矛盾，不替玩家决定行动。${episode.turns ? '事件已进入故事，只延续实际影响，不重新开场。' : '本轮自然引入这段剧情，不预定结果。'}`;
+    return `[Chuyue ongoing plot]\n当前剧情大纲：${episode.event.title}\n${episode.event.content}\n已完整展开 ${episode.turns} 回合。预计至少用五个回合自然展开，但不要拖延已经解决或被玩家拒绝的事件。\n这是方向，不是逐项执行的大纲。依据最新正文判断进度，调整、略过失效环节或自然结束；不重复开端，不重置已解决的矛盾，不替玩家决定行动。${episode.turns ? '事件已进入故事，只延续实际影响，不重新开场。' : '本轮自然引入这段剧情，不预定结果。'}\n在完整回复末尾单独附加且只附加一个HTML注释：尚未完成用 <!-- chuyue_plot_complete:false -->，已完成或自然退出用 <!-- chuyue_plot_complete:true -->。按实际正文判断，状态注释不属于故事正文。`;
 }
 import { storyTime } from './story-time.js';

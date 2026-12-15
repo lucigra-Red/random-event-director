@@ -96,7 +96,7 @@ export function install(host = globalThis.SillyTavern, doc = globalThis.document
     };
     globalThis.randomEventDirectorInterceptor = interceptor;
     const refreshUI = () => { if (!ui) ui = mountUI(director, context, doc); ui?.refresh(); };
-    listen('APP_READY', () => { director.restoreTrack(); refreshUI(); rearmOutgoing(); });
+    listen('APP_READY', () => { refreshUI(); rearmOutgoing(); });
     listen('CHAT_CHANGED', () => { director.switchChat(); refreshUI(); });
     listen('CHAT_LOADED', () => { director.switchChat(); refreshUI(); });
     listen('GENERATION_STARTED', (...args) => { director.start(...args); rearmOutgoing(); ui?.refresh(); });
