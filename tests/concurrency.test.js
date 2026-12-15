@@ -10,7 +10,7 @@ function fixture() {
     // These cases exercise the non-forced injection path, including on chat switches.
     const defaults = { setupVersion: 1, injectionMode: 'user' };
     const ctx = { characterId: 0, characters: [{ avatar: 'a.png' }], chatId: 'A', chatMetadata: {},
-        chat: [{ is_user: true, mes: '旅馆里的一天' }], mainApi: 'openai', extensionSettings: { random_event_director_default_settings_v1: defaults }, extensionPrompts: {},
+        chat: [{ is_user: true, mes: '旅馆里的一天' }], mainApi: 'openai', extensionSettings: { random_event_director_reset_301: true, random_event_director_default_settings_v1: defaults }, extensionPrompts: {},
         setExtensionPrompt(key, value) { this.extensionPrompts[key] = { value }; }, saveMetadata() {},
         eventSource: { on(key, fn) { handlers.set(key, [...(handlers.get(key) || []), fn]); },
             removeListener(key, fn) { handlers.set(key, handlers.get(key).filter(x => x !== fn)); } },
