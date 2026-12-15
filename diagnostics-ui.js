@@ -4,13 +4,25 @@ export function mountDiagnosticsUI(host, diagnostics, doc = document) {
       <div class="red-window-actions"><button type="button" data-log-action="copy">复制日志</button><button type="button" data-log-action="export">导出 JSON</button><button type="button" data-log-action="report">查看报告</button><button type="button" data-log-action="clear">清空日志</button></div>
       <p class="red-log-status" data-log-role="status" role="status"></p><textarea data-log-role="report" aria-label="可复制诊断报告" rows="8" readonly hidden></textarea><div class="red-log-list" data-log-role="list" role="log" aria-label="导演诊断日志" tabindex="0"></div>`;
     const field = key => host.querySelector(`[data-log="${key}"]`), list = host.querySelector('[data-log-role="list"]');
+    const tools = doc.createElement('details');
+    tools.className = 'red-log-tools';
+    tools.innerHTML = '<summary>日志选项</summary>';
+    tools.append(host.querySelector('.red-log-controls'), host.querySelector('.red-settings-intro'), host.querySelector('.red-window-actions'));
+    const bar = doc.createElement('div');
+    bar.className = 'red-log-head';
+    bar.innerHTML = '<strong>诊断日志</strong><button type="button" data-log-action="filter" aria-pressed="false">只看异常</button>';
+    bar.append(tools.querySelector('[data-log-action="export"]'));
+    host.prepend(bar, tools);
+    const filter = bar.querySelector('[data-log-action="filter"]');
     const status = host.querySelector('[data-log-role="status"]');
     const report = host.querySelector('[data-log-role="report"]');
     const labels = { success: '通过', info: '记录', skip: '跳过', warn: '注意', error: '错误' };
     let disposed = false, notice = '', fingerprint = '';
     function refresh() {
         if (disposed || host.hidden || host.closest('[hidden]')) return;
-        const rows = diagnostics?.list(field('current').checked) || [], key = JSON.stringify(rows);
+        const entries = diagnostics?.list(field('current').checked) || [];
+        const rows = filter.getAttribute('aria-pressed') === 'true' ? entries.filter(r => ['warn','error'].includes(r.status)) : entries;
+        const key = JSON.stringify(rows);
         status.textContent = notice || `${diagnostics?.scope() || '未选聊天'} · ${rows.length} 条记录${diagnostics?.enabled === false ? ' · 已暂停' : ''}`;
         field('record').checked = diagnostics?.enabled !== false;
         if (!report.hidden) report.value = diagnostics?.export(field('current').checked) || '';
@@ -25,7 +37,11 @@ export function mountDiagnosticsUI(host, diagnostics, doc = document) {
             item.append(meta, title, message);
             const { advice, sourcePlugins, ...details } = row.details;
             if (advice) { const tip = doc.createElement('p'); tip.textContent = advice; item.append(tip); }
-            if (Object.keys(details).length) { const detail = doc.createElement('code'); detail.textContent = JSON.stringify(details); item.append(detail); }
+            if (Object.keys(details).length) {
+                const more = doc.createElement('details'), summary = doc.createElement('summary'), detail = doc.createElement('code');
+                summary.textContent = '查看详情'; detail.textContent = JSON.stringify(details);
+                more.append(summary, detail); item.append(more);
+            }
             if (sourcePlugins && sourcePlugins !== '未知') {
                 const chain = doc.createElement('small'); chain.textContent = '调用链中出现（仅供定位） · ' + sourcePlugins; item.append(chain);
             }
@@ -47,7 +63,13 @@ export function mountDiagnosticsUI(host, diagnostics, doc = document) {
         if (!action || !diagnostics) return;
         try {
             notice = '';
-            if (action === 'clear') { diagnostics.clear(field('current').checked); diagnostics.refreshScripts?.(); }
+            if (action === 'filter') {
+                const only = filter.getAttribute('aria-pressed') !== 'true';
+                filter.setAttribute('aria-pressed', String(only));
+                filter.textContent = only ? '查看全部' : '只看异常';
+                fingerprint = '';
+            }
+            else if (action === 'clear') { diagnostics.clear(field('current').checked); diagnostics.refreshScripts?.(); }
             else if (action === 'report') { report.hidden = !report.hidden; if (!report.hidden) { report.value = diagnostics.export(field('current').checked); report.focus(); report.select(); } }
             else if (action === 'copy') {
                 await doc.defaultView.navigator.clipboard.writeText(diagnostics.export(field('current').checked)); notice = '诊断日志已复制。';

@@ -1,5 +1,5 @@
 import { apiBase, connectionConfig, validateConnection } from './connections.js';
-import { nativePreset } from './headers.js';
+import { requireHeader } from './headers.js';
 import { markSecondaryPayload } from './request-isolation.js';
 import { GenerationError } from './generation-errors.js';
 
@@ -80,7 +80,6 @@ export async function requestModels(ctx, connection, signal, fetchImpl = globalT
 }
 
 export async function requestPool(ctx, messages, settings, signal, connection = {}) {
-    const maxTokens = Number.isInteger(settings.maxOutputTokens) ? Math.max(2200, Math.min(16000, settings.maxOutputTokens)) : 2200;
     const own = connectionConfig(connection);
     const send = (service, payload) => {
         const outbound = omitSampling(payload, own.excludeSampling);
@@ -91,16 +90,29 @@ export async function requestPool(ctx, messages, settings, signal, connection = 
     // Validate a selected native reference, but do not pass it to the host request converter.
     try { validateConnection(own); }
     catch (error) { throw new GenerationError('connection-config', '副 AI 连接配置有误', { detail: error.message }); }
-    nativePreset(settings.headerPreset, ctx);
+    requireHeader(settings.headerPreset);
     const service = ctx.ChatCompletionService;
     if (!service?.sendRequest) throw new GenerationError('unsupported-host', '此酒馆版本缺少独立请求服务，请更新 SillyTavern');
     const endpoint = apiBase(own.endpoint);
     // Start with a fresh payload. Never inherit another connection's credentials, URL, body or headers.
     const payload = { chat_completion_source: 'custom', custom_url: endpoint,
         custom_include_headers: JSON.stringify({ Authorization: own.apiKey ? `Bearer ${own.apiKey}` : '' }),
-        custom_prompt_post_processing: '', model: own.model, messages, stream: false, max_tokens: maxTokens, n: 1, temperature: 0.8 };
+        custom_prompt_post_processing: '', model: own.model, messages, stream: false, n: 1, temperature: 0.8 };
     signal.throwIfAborted();
-    try { return (await send(service, payload))?.content; }
+    try {
+        const result = await send(service, payload);
+        if (result?.error) {
+            const error = new Error(result.error.message || String(result.error));
+            error.status = result.status ?? result.error.status ?? result.error.code;
+            throw error;
+        }
+        // Hosts may return an extracted message, an OpenAI response, or plain text.
+        const content = typeof result === 'string' ? result
+            : result?.content ?? result?.choices?.[0]?.message?.content ?? result?.choices?.[0]?.text;
+        if (!Array.isArray(content)) return content;
+        return content.map(part => typeof part === 'string' ? part
+            : ['text', 'output_text'].includes(part?.type) ? part.text : '').join('');
+    }
     catch (e) {
         const message = String(e?.message || (typeof e === 'string' ? e : ''));
         const status = Number(e?.status ?? e?.statusCode ?? e?.response?.status

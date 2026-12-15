@@ -1,3 +1,7 @@
+import { indexed, indexProgress } from './story-index.js';
+import { sceneDetail } from './major-events.js';
+import { settingsPages } from './settings-pages.js';
+import { failureNotice } from './generation-errors.js';
 import { setupTour } from './setup-tour.js';
 import { missingConnectionField } from './connections.js';
 import { mountDiagnosticsUI } from './diagnostics-ui.js';
@@ -7,13 +11,11 @@ import { mountUpdateUI } from './update-ui.js';
 import { CURRENT_VERSION } from './updates.js';
 import { foldSettingsHelp } from './settings-layout.js';
 import { linked } from './doupo.js';
-
+import { createDice } from './projection-dice.js';
+import { playArrival } from './event-arrival.js';
 const WORKSPACE_KEY = 'random_event_director_workspace_ui_v1';
 const WINDOW_SIZES = new Set(['small', 'medium', 'large']);
 const STORY_PROGRESS_DURATION = 7000;
-const STORY_CUE_DURATION = 2500;
-// A faceted D10 silhouette, not a six-sided pip die. Decorative faces do not represent an event probability roll.
-const D10 = `<svg class="red-d10" viewBox="0 0 100 108" aria-hidden="true" focusable="false"><path class="red-die-shadow" d="M50 7 89 38 79 76 50 100 21 76 11 38Z"/><path class="red-die-face red-die-face-top" d="M50 7 11 38 50 29 89 38Z"/><path class="red-die-face red-die-face-left" d="M11 38 21 76 37 63 50 29Z"/><path class="red-die-face red-die-face-center" d="M50 29 37 63 50 89 63 63Z"/><path class="red-die-face red-die-face-right" d="M89 38 79 76 63 63 50 29Z"/><path class="red-die-face red-die-face-bottom" d="M21 76 50 100 79 76 63 63 50 89 37 63Z"/><path class="red-die-edges" d="M50 7 89 38 79 76 50 100 21 76 11 38Z M11 38 50 29 89 38 M50 7V29 M50 29 37 63 21 76 M50 29 63 63 79 76 M37 63 50 89 63 63 M50 89V100"/><text class="red-die-number" x="50" y="64" text-anchor="middle">10</text><path class="red-die-glint" d="M46 17h8 M50 13v8"/></svg>`;
 
 export function mountWorkspace(director, context, settings, settingsHost, doc = document) {
     doc.querySelector('#red_director_window')?.remove(); doc.querySelector('#red_director_entry')?.remove();
@@ -23,7 +25,7 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
     const window = doc.createElement('section');
     window.id = 'red_director_window'; window.className = 'red-window'; window.hidden = true;
     window.setAttribute('role', 'dialog'); window.setAttribute('aria-label', '导演系统-初月');
-    window.innerHTML = `<header class="red-window-head"><div class="red-window-title"><span class="red-moon" aria-hidden="true">☾</span><div><strong>导演系统-初月</strong><small>先聊想法，再决定下一幕</small></div></div>
+    window.innerHTML = `<header class="red-window-head"><div class="red-window-title"><span class="red-moon" aria-hidden="true">☾</span><div><strong>初月</strong><small>先聊想法，再决定下一幕</small></div></div>
       <div class="red-window-tools"><div class="red-size-switch" role="group" aria-label="窗口大小"><button type="button" data-size="large" aria-label="大窗口" aria-pressed="false">大</button><button type="button" data-size="medium" aria-label="中窗口" aria-pressed="true">中</button><button type="button" data-size="small" aria-label="小窗口" aria-pressed="false">小</button></div><button type="button" data-window="maximize" aria-label="放大窗口" title="放大 / 还原">⛶</button><button type="button" data-window="close" aria-label="关闭导演窗口" title="关闭">×</button></div></header>
       <nav class="red-tabs" aria-label="导演系统页面"><button type="button" data-view="chat" aria-pressed="true">剧情讨论</button><button type="button" data-view="events" aria-pressed="false">随机事件</button><button type="button" data-view="pool" aria-pressed="false">事件池</button><button type="button" data-view="settings" aria-pressed="false">设置</button><button type="button" data-view="logs" aria-pressed="false">诊断日志</button></nav><div class="red-owner" data-window-role="owner"></div>
       <div class="red-chat-view" data-page="chat"><div class="red-persona-chatbar"><small data-window-role="persona-hint"></small><label>聊天人设 <select data-window-role="persona" aria-label="小窗聊天人设"></select></label></div><div class="red-guide-status" data-window-role="guide-status"></div>
@@ -33,30 +35,50 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         <div class="red-composer"><textarea rows="2" maxlength="4000" aria-label="导演讨论输入" placeholder="说说你想要的方向…\nEnter 发送，Shift+Enter 换行"></textarea><button type="button" data-window="send" aria-label="发送导演讨论">发送</button><button type="button" data-window="stop" hidden>停止</button></div>
         <footer class="red-chat-footer"><button type="button" data-window="clear">清空讨论记录</button><small>仅当前聊天 · 确认后只影响一次事件</small></footer>
       </div><div class="red-events-view" data-page="events" hidden>
-        <div class="red-page-heading"><span class="red-eyebrow">故事的下一幕</span><h2>随机事件</h2><p>一点意外，让故事自然往前走。</p></div>
-        <label class="red-event-toggle"><input type="checkbox" data-window-role="enable-events">开启本聊天的随机事件</label>
+        <div class="red-quick-row">
+          <label class="red-event-toggle"><input type="checkbox" data-window-role="enable-events">开启随机事件</label>
+          <button type="button" class="red-pool-link" data-view="pool">事件池 <span data-window-role="event-count"></span> ›</button>
+        </div>
+        <article class="red-event-card">
+          <div class="red-lunar" aria-hidden="true"><span>☽ ◗ ● ◖ ☾</span><svg viewBox="0 0 92 45" width="82" height="40" fill="none" stroke="currentColor" stroke-width="1.15"><path d="M2 31H90M19 35H73M29 39H63M40 43H52M29 31a17 17 0 0 1 34 0" /><path d="M67 31L75 31 M66.28444235207044 25.564800052847065L69.18221983093764 24.788342917539502 M64.18653347947321 20.5L66.78460969082653 19 M60.8492424049175 16.150757595082503L66.50609665440987 10.493903345590123 M56.5 12.813466520526788L58 10.215390309173472 M51.43519994715294 10.715557647929565L52.2116570824605 7.81778016906236 M46 10L46 2 M40.56480005284707 10.715557647929565L39.7883429175395 7.81778016906236 M35.50000000000001 12.813466520526788L34.00000000000001 10.215390309173472 M31.150757595082503 16.150757595082503L25.493903345590123 10.49390334559012 M27.813466520526788 20.5L25.215390309173472 19 M25.715557647929568 25.56480005284706L22.817780169062363 24.788342917539495 M25 30.999999999999996L17 30.999999999999996"/><path fill="currentColor" stroke="none" d="M32 30a14 14 0 0 1 28 0Z"/></svg></div>
+          <div class="red-event-card-label" data-window-role="event-label"></div>
+          <h3 data-window-role="event-title"></h3>
+          <p data-window-role="event-hint"></p>
+          <details data-window-role="event-reveal" hidden><summary>查看事件内容</summary><p data-window-role="event-content"></p></details>
+          <button type="button" data-window="confirm-event" hidden>确认并推进</button>
+        </article>
         <aside class="red-major-status" data-major-card hidden><small>重大事件</small><strong data-major-role="title"></strong><span data-major-role="turns"></span><button type="button" data-window="end-major">结束重大事件</button></aside>
-        <div class="red-event-stats"><div><small>可用事件</small><strong data-window-role="event-count"></strong></div><div><small data-window-role="event-trigger-label">触发概率</small><strong data-window-role="event-probability"></strong></div></div>
-        <div class="red-event-actions"><button type="button" class="red-dice-button" data-window="roll" aria-label="投掷十面骰，启用一个事件">${D10}<span data-window-role="dice-label">投掷并启用事件</span></button><div class="red-event-pool-actions"><button type="button" data-window="prepare-pool">准备 / 更新事件池</button><button type="button" data-window="reroll" title="废弃待用事件，从剩余候选中重新随机抽取">重新投掷</button></div></div>
-        <button type="button" class="red-pool-link" data-view="pool">完整事件池 →</button>
-        <article class="red-event-card"><div class="red-event-card-label"><span aria-hidden="true">☾</span><span data-window-role="event-label"></span></div><h3 data-window-role="event-title"></h3><p data-window-role="event-hint"></p><details data-window-role="event-reveal" hidden><summary>查看事件内容（可能剧透）</summary><p data-window-role="event-content"></p></details><button type="button" data-window="confirm-event" hidden>确认并推进</button></article>
-        <p class="red-event-notice" data-window-role="event-notice" role="status"></p><small class="red-event-footnote">点击骰子自动开启当前聊天并抽取一个事件；继续主聊天时生效，不会自动发送消息。</small>
-        <div class="red-event-recent"><small>最近触发</small><span data-window-role="event-recent"></span></div><button type="button" class="red-text-button" data-view="settings">调整概率、上下文与预设 →</button>
-      </div><div class="red-pool-view" data-page="pool" hidden><div class="red-page-heading"><span class="red-eyebrow">当前聊天 · 可能剧透</span><h2>完整事件池</h2><p data-window-role="pool-count"></p></div><div class="red-window-actions"><button type="button" data-window="regenerate-pool">重新生成</button></div><p class="red-help">重新生成会废弃普通候选池并重新生成，已抽取事件保留。</p><p class="red-event-notice" data-window-role="pool-notice" role="status"></p><div data-window-role="pool-list"></div><button type="button" data-view="events">返回随机事件</button></div><div class="red-settings-view" data-page="settings" hidden><div class="red-page-heading"><span class="red-eyebrow">让初月更懂你的故事</span><h2>导演设置</h2><button type="button" class="menu_button" data-tour-start>新手引导</button></div><p class="red-settings-intro">配置副 AI、预设与随机事件。API 连接和预设库可共用，当前聊天的选择独立保存。</p></div><div class="red-diagnostics-view" data-page="logs" hidden></div>`;
+        <p class="red-event-notice" data-window-role="event-notice" role="status"></p>
+        <div class="red-event-actions">
+          <button type="button" data-window="reroll">点击投掷</button>
+          <div class="red-quick-row">
+            <button type="button" class="red-dice-button" data-window="roll" aria-label="打开骰子小窗"><canvas width="528" height="500" aria-hidden="true"></canvas><span data-window-role="dice-label"></span></button>
+            <button type="button" data-view="settings"><small data-window-role="event-trigger-label"></small> <span data-window-role="event-probability"></span></button>
+            <button type="button" data-window="prepare-pool">更新事件池</button>
+          </div>
+        </div>
+        <details class="red-event-info"><summary>最近触发 · <span data-window-role="event-recent"></span></summary><small class="red-event-footnote"></small></details>
+      </div><div class="red-pool-view" data-page="pool" hidden><div class="red-page-heading"><span class="red-eyebrow">当前聊天 · 可能剧透</span><h2>完整事件池</h2><p data-window-role="pool-count"></p><div class="red-window-actions"><button type="button" data-window="regenerate-pool">更新事件池</button></div></div><p class="red-help">更新成功后替换候选，保留已抽取事件。</p><p class="red-event-notice" data-window-role="pool-notice" role="status"></p><div data-window-role="pool-list"></div><button type="button" data-view="events">返回随机事件</button></div><div class="red-settings-view" data-page="settings" hidden><div class="red-page-heading"><span class="red-eyebrow">让初月更懂你的故事</span><h2>导演设置</h2><button type="button" class="menu_button" data-tour-start>新手引导</button></div><p class="red-settings-intro">配置副 AI、预设与随机事件。API 连接和预设库可共用，当前聊天的选择独立保存。</p></div><div class="red-diagnostics-view" data-page="logs" hidden></div>`;
     const diceDock = doc.createElement('div'); diceDock.id = 'red_director_dice_dock';
     diceDock.innerHTML = `<aside id="red_director_dock_status" class="red-major-status" data-major-card hidden aria-labelledby="red_director_dock_status_label">
-        <div class="red-story-card-head"><span class="red-story-card-seal" aria-hidden="true"><i>☾</i></span><div><small id="red_director_dock_status_label">重大事件</small><strong data-major-role="title"></strong></div></div>
-        <p class="red-story-card-hook" hidden></p>
-        <div class="red-story-card-foot"><span data-major-role="turns" aria-live="polite"></span><button type="button" data-major-action="end">结束重大事件</button></div>
+        <button type="button" class="red-track-head" aria-expanded="false"><small id="red_director_dock_status_label"></small><span data-major-role="turns"></span><strong data-major-role="title"></strong></button>
+        <p class="red-story-card-hook" hidden></p><button type="button" data-major-action="end" hidden>结束当前事件</button>
         <div class="red-story-countdown" hidden aria-hidden="true"><span></span></div>
         </aside>
-        <button type="button" class="red-story-progress-toggle" hidden aria-controls="red_director_dock_status" aria-expanded="false" aria-label="查看剧情进度"><span aria-hidden="true">☾</span></button>
-        <button type="button" class="red-floating-die" aria-label="投掷十面骰，启用一个事件">${D10}</button><span class="red-dice-feedback" role="status" aria-live="polite"></span>`;
-    const storyCue = doc.createElement('div'); storyCue.id = 'red_director_story_cue'; storyCue.hidden = true;
-    storyCue.setAttribute('role', 'status'); storyCue.textContent = '新剧情触发';
+        <button type="button" class="red-story-progress-toggle" hidden aria-controls="red_director_dock_status" aria-expanded="false" aria-label="查看剧情进度"><span aria-hidden="true">☾</span><b></b></button>
+        <button type="button" class="red-floating-die" aria-label="打开骰子小窗"><canvas width="160" height="160" aria-hidden="true"></canvas></button><span class="red-dice-feedback" role="status" aria-live="polite"></span>`;
+    const storyCue = doc.createElement('button'); storyCue.id = 'red_director_story_cue'; storyCue.hidden = true;
+    storyCue.type = 'button';
+    storyCue.innerHTML = '<canvas width="640" height="368" aria-hidden="true"></canvas>';
     const eventWindow = doc.createElement('section'); eventWindow.id = 'red_director_event_window'; eventWindow.hidden = true;
     eventWindow.setAttribute('role', 'dialog'); eventWindow.setAttribute('aria-label', '本轮随机事件');
     eventWindow.innerHTML = `<header class="red-mini-head"><div class="red-mini-titlebar"><span>☾ <span data-mini="label">本轮随机事件</span></span><button type="button" data-mini-action="director">打开导演系统 <span aria-hidden="true">↗</span></button><button type="button" data-mini-action="close" aria-label="关闭事件小窗">×</button></div><div class="red-mini-toolbar"><label class="red-mini-toggle"><input type="checkbox" data-mini="enabled"> 开启随机事件</label><button type="button" class="red-mini-mode-stack" data-mini="dice-mode" data-mini-action="switch-mode" data-mode="pool" aria-label="切换投掷方式，当前常规投掷"><span class="red-mini-mode-card" data-mode-card="pool" aria-hidden="true"><strong>常规投掷</strong><small>从当前事件池中抽取</small></span><span class="red-mini-mode-card" data-mode-card="instant" aria-hidden="true"><strong>即时投掷</strong><small>围绕眼前情境，即时生成并抽取</small></span></button></div></header><div class="red-mini-body"><div class="red-mini-event"><h3 data-mini="title"></h3><p data-mini="hint"></p><details data-mini="reveal" hidden><summary>查看事件内容（可能剧透）</summary><p data-mini="content"></p></details><p data-mini="notice" role="status" aria-live="polite"></p><div class="red-mini-failure-actions" data-mini="failure-actions" hidden><button type="button" data-mini-action="retry">重试生成</button><button type="button" data-mini-action="logs">查看日志</button></div></div></div><footer><button type="button" data-mini-action="roll">点击投掷</button></footer>`;
+    const failureDetails = doc.createElement('details');
+    failureDetails.hidden = true;
+    failureDetails.innerHTML = '<summary>查看详细错误信息</summary><p></p>';
+    const failureActions = eventWindow.querySelector('[data-mini="failure-actions"]');
+    const logsButton = failureActions.querySelector('[data-mini-action="logs"]');
+    failureActions.after(failureDetails);
     const confirmMini = doc.createElement('button'); confirmMini.type = 'button'; confirmMini.dataset.miniAction = 'confirm-event';
     confirmMini.textContent = '确认并推进'; confirmMini.hidden = true;
     eventWindow.querySelector('.red-mini-event').append(confirmMini);
@@ -67,26 +89,34 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
     window.querySelector('.red-window-tools').prepend(storyHeadSwitch);
     const storyIntro = doc.createElement('dialog'); storyIntro.id = 'red_story_intro';
     storyIntro.setAttribute('aria-labelledby', 'red_story_intro_title');
-    storyIntro.innerHTML = `<h3 id="red_story_intro_title">黄昏，从读懂世界开始</h3><p>首次使用或升级旧索引，需要将关联世界书交给副 AI 阅读，标注剧情日期。之后有正文时间就读取临近剧情，没有时间就参考当前提示词中实际注入的剧情；通用设定继续保留。</p><p data-story-intro-status role="status" aria-live="polite"></p><div><button type="button" data-story-intro="later">稍后再读</button><button type="button" data-story-intro="read">读取世界书</button></div>`;
+    storyIntro.innerHTML = `<h3 id="red_story_intro_title">黄昏，从读懂世界开始</h3><p>首次使用或升级索引，需要手动读取角色卡内嵌的世界书。初月会将资料分批交给副 AI，自动选择适合这张卡的导演。没有预设剧情也可以使用。</p><p>大世界书可能需要多次调用并产生费用。中断后可以继续读取。</p><progress hidden class="red-index-progress" aria-label="世界书索引进度"></progress><p data-story-intro-status role="status" aria-live="polite"></p><div><button type="button" data-story-intro="later">稍后再读</button><button type="button" data-story-intro="read">读取世界书</button></div>`;
     doc.body.append(storyIntro);
     const introRead = storyIntro.querySelector('[data-story-intro="read"]');
     const introStatus = storyIntro.querySelector('[data-story-intro-status]');
+    function refreshReading(state) {
+        const bar = storyIntro.querySelector('progress'), job = state?.storyDraft;
+        bar.hidden = !job;
+        if (job) { bar.max = job.entries.length; bar.value = job.rows.length; }
+        if (director.fill?.kind === 'story-index') introStatus.textContent = indexProgress(state,director.fill);
+        introRead.textContent = job ? '继续读取' : '读取世界书';
+    }
     function showStoryIntro() {
         const state = director.state();
-        if (disposed || !director.settingsState()?.storyMode || linked(context(),state) || state?.storyIndex?.version === 2) return;
-        introStatus.textContent = state ? '点击读取后才会调用副 AI；读取完成后再投掷剧情。' : '请先打开一个角色聊天，再读取关联世界书。';
+        if (disposed || !director.settingsState()?.storyMode || linked(context(),state) || indexed(state?.storyIndex)) return;
+        introStatus.textContent = indexProgress(state,director.fill) || (state ? '读取完成后再投掷剧情。' : '请先打开角色聊天。');
+        refreshReading(state);
         introRead.disabled = !state || director.busy || Boolean(director.fill);
         if (!storyIntro.open) { if (storyIntro.showModal) storyIntro.showModal(); else storyIntro.setAttribute('open', ''); }
     }
     const closeStoryIntro = () => { if (storyIntro.close) storyIntro.close(); else storyIntro.removeAttribute('open'); };
     storyIntro.querySelector('[data-story-intro="later"]').addEventListener('click', closeStoryIntro);
     introRead.addEventListener('click', async () => {
-        const owner = director.state()?.owner; introRead.disabled = true; introStatus.textContent = '正在阅读世界书并标注剧情时间…';
+        const owner = director.state()?.owner; introRead.disabled = true; introStatus.textContent = '正在阅读世界书并整理剧情索引…';
         try {
             const done = await director.story.prepare({ replace: true, manual: true, rebuild: true, indexOnly: true });
             if (disposed || director.state()?.owner !== owner) return;
-            if (done) { eventNotice = '世界书时间索引已保存，点击投掷即可开始剧情。'; closeStoryIntro(); }
-            else introStatus.textContent = director.state()?.error || '暂时无法读取，请结束正在运行的任务后重试。';
+            if (done) { eventNotice = '世界书剧情索引已保存，点击投掷即可开始剧情。'; closeStoryIntro(); }
+            else introStatus.textContent = failureNotice(director.state()?.generationFailure) || director.state()?.error || indexProgress(director.state(),director.fill) || '暂时无法读取，请结束正在运行的任务后重试。';
         } catch (error) { introStatus.textContent = error.message; }
         finally { if (!disposed) { introRead.disabled = director.busy || Boolean(director.fill); refresh(); } }
     });
@@ -105,6 +135,10 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
     const floatingDie = diceDock.querySelector('.red-floating-die'), diceFeedback = diceDock.querySelector('.red-dice-feedback');
     const dockStatusCard = diceDock.querySelector('[data-major-card]');
     const storyProgressButton = diceDock.querySelector('.red-story-progress-toggle');
+    const tracker = doc.createElement('div'); tracker.id = 'red_event_tracker'; tracker.hidden = true;
+    tracker.append(dockStatusCard, storyProgressButton); doc.body.append(tracker);
+    const trackHead = tracker.querySelector('.red-track-head'), trackEnd = tracker.querySelector('[data-major-action]');
+    let showDetails = false;
     const storyHook = dockStatusCard.querySelector('.red-story-card-hook');
     const storyCountdown = dockStatusCard.querySelector('.red-story-countdown');
     const storyCountdownFill = storyCountdown.querySelector('span');
@@ -117,6 +151,7 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
     personaSettings.innerHTML = '<label>新聊天默认人设<select data-window-role="default-persona" aria-label="新聊天默认人设"></select></label><p class="red-help">只影响小窗聊天口吻。当前聊天在剧情讨论页右上角选择；修改默认值只用于尚未设置人设的新聊天。</p>';
     window.querySelector('[data-page="settings"]').insertBefore(personaSettings, settings);
     const updateUI = mountUpdateUI(window, entry, context, doc);
+    const directory = settingsPages(window, settings, director);
     settings.after(window.querySelector('.red-update-settings'));
     foldSettingsHelp(window.querySelector('[data-page="settings"]'));
     for (const select of [get('persona'), get('default-persona')]) for (const persona of PERSONAS) {
@@ -126,12 +161,61 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
     const input = window.querySelector('textarea[aria-label="导演讨论输入"]');
     const diagnosticsUI = mountDiagnosticsUI(window.querySelector('[data-page="logs"]'), director.diagnostics, doc);
     let page = 'chat', owner = null, notice = '', eventNotice = '', pendingId = null, transcriptKey = '', poolKey = '', lastFocus = null;
-    let disposed = false, eventTask = null, diceAnimating = false, diceTimer = null, animationUntil = 0, shownFailureId = null;
+    let disposed = false, eventTask = null, shownFailureId = null;
     let storyProgressTurn = null, storyProgressTimer = null, storyProgressFade = null;
-    let storyCountdownMotion = null, storyCueEpisode = null, storyCueTimer = null, storyCueMotion = null;
+    let storyCountdownMotion = null, storyCueEpisode = null, cancelCue = null;
+    let cueEvent = null;
     const mini = name => eventWindow.querySelector(`[data-mini="${name}"]`);
+    const cancelButtons = [get('event-notice'), get('pool-notice'), mini('notice'), introStatus].map(anchor => {
+        const cancel = doc.createElement('button');
+        cancel.type = 'button'; cancel.hidden = true; cancel.className = 'red-cancel-preparation';
+        cancel.textContent = '取消生成';
+        cancel.addEventListener('click', () => {
+            if (!director.cancelPreparation()) return;
+            eventTask = null;
+            eventNotice = '已取消生成，可重新准备。';
+            if (storyIntro.open) { introStatus.textContent = eventNotice; introRead.disabled = false; }
+            refresh();
+        });
+        anchor.after(cancel);
+        return cancel;
+    });
     const compactViewport = doc.defaultView.matchMedia('(max-width: 600px), (pointer: coarse)');
     const reducedMotion = doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)');
+    const dice = createDice(floatingDie.querySelector('canvas'), button('roll').querySelector('canvas'), reducedMotion);
+    storyCue.addEventListener('click', () => {
+        const displayed = cueEvent;
+        hideStoryCue();
+        showEvent();
+        if (displayed && !pendingId) {
+            mini('label').textContent = '最近触发';
+            mini('title').textContent = displayed.title;
+            mini('hint').textContent = '';
+            mini('content').textContent = sceneDetail(displayed);
+            mini('reveal').hidden = false;
+        }
+        mini('reveal').open = !mini('reveal').hidden;
+        positionEvent(false);
+    });
+    for (const reveal of [get('event-reveal'), mini('reveal')]) {
+        const summary = reveal.querySelector('summary');
+        const sync = () => { summary.textContent = reveal.open ? '收起事件内容' : '查看事件内容'; };
+        sync();
+        reveal.addEventListener('toggle', sync);
+        summary.addEventListener('click', async ev => {
+            if (reducedMotion.matches || !reveal.animate) return;
+            ev.preventDefault();
+            const card = reveal.parentElement;
+            if (card.getAnimations().length) return;
+            const id = pendingId, chat = owner;
+            await card.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 155, easing: 'ease-in' }).finished.catch(() => {});
+            if (disposed || id !== pendingId || chat !== owner || reveal.hidden) return;
+            reveal.open = !reveal.open;
+            sync();
+            card.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 310, easing: 'ease-out' });
+            if (!eventWindow.hidden) positionEvent(false);
+        });
+    }
     function constrainEventWindow() { return compactViewport.matches; }
     function resetStoryProgress() {
         if (storyProgressTimer !== null) doc.defaultView.clearTimeout(storyProgressTimer);
@@ -160,8 +244,8 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
             return;
         }
         storyProgressFade = dockStatusCard.animate([
-            { opacity: 1, transform: 'translateY(0)' },
-            { opacity: 0, transform: 'translateY(6px)' },
+            { opacity: 1, transform: 'translateX(0)' },
+            { opacity: 0, transform: 'translateX(14px)' },
         ], { duration: 220, easing: 'ease-in-out', fill: 'forwards' });
         storyProgressFade.onfinish = () => {
             resetStoryProgress();
@@ -178,25 +262,12 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         refresh();
     }
     function hideStoryCue() {
-        if (storyCueTimer !== null) doc.defaultView.clearTimeout(storyCueTimer);
-        storyCueTimer = null;
-        storyCueMotion?.cancel();
-        storyCueMotion = null;
-        storyCue.hidden = true;
-    }
-    function showStoryCue() {
-        storyCue.hidden = false;
-        if (!reducedMotion.matches) {
-            storyCueMotion = storyCue.animate?.([
-                { opacity: 0, clipPath: 'inset(0 48%)', easing: 'ease-out' },
-                { opacity: 1, clipPath: 'inset(0)', offset: .16 },
-                { opacity: 1, clipPath: 'inset(0)', offset: .76, easing: 'ease-in' },
-                { opacity: 0, clipPath: 'inset(0)' },
-            ], { duration: STORY_CUE_DURATION, easing: 'linear', fill: 'both' });
-        }
-        storyCueTimer = doc.defaultView.setTimeout(hideStoryCue, STORY_CUE_DURATION);
+        cancelCue?.();
+        cancelCue = null;
+        cueEvent = null;
     }
     function reflow() {
+        if (tracker.style.left) placeWidget(tracker);
         for (const widget of [window, diceDock]) placeWidget(widget);
         placeWidget(eventWindow, undefined, { constrain: constrainEventWindow() });
     }
@@ -217,22 +288,32 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
     function view(name, guided = false) {
         if (!guided) tour.stop();
         page = name;
+        if (page === 'settings') directory.show();
         for (const panel of window.querySelectorAll('[data-page]')) panel.hidden = panel.dataset.page !== page;
         for (const tab of window.querySelectorAll('.red-tabs [data-view]')) tab.setAttribute('aria-pressed', String(tab.dataset.view === page));
         if (page === 'logs') diagnosticsUI.refresh();
     }
+    const missingPreset = () => !director.settingsState()?.headerPreset?.nativePresetName;
+    const missingSetup = () => missingConnectionField(director.connection?.read()) || missingPreset();
     function open(name = 'chat') {
         const missing = missingConnectionField(director.connection?.read());
         const autoGuide = name !== 'logs' && tour.firstUse();
-        if ((missing || autoGuide) && name !== 'logs') name = 'settings';
+        if ((missing || autoGuide || missingPreset()) && name !== 'logs') name = 'settings';
         if (name === 'chat' && !director.state()) name = 'settings';
         lastFocus = doc.activeElement; window.hidden = false; view(name); refresh(); placeWidget(window);
+        if (name === 'settings' && !autoGuide && (missing || missingPreset())) directory.show('api');
         if (missing && name === 'settings') {
             const panel = settings.querySelector('.red-connection'); panel.open = true;
             const target = missing === 'save' ? panel.querySelector('[data-connection-action="save"]') : panel.querySelector('[data-connection="' + missing + '"]');
             target.scrollIntoView({block:'nearest'}); target.focus({preventScroll:true});
         }
         if (autoGuide) tour.start();
+        else if (!missing && missingPreset() && name === 'settings') {
+            const selector = settings.querySelector('[data-header="selected"]');
+            selector.closest('details').open = true;
+            selector.scrollIntoView({ block: 'center' });
+            selector.focus({ preventScroll: true });
+        }
         updateUI.opened();
         if (name === 'chat' && !doc.defaultView.matchMedia('(pointer: coarse)').matches) input.focus();
     }
@@ -246,34 +327,72 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         placeWidget(eventWindow, wasHidden ? { left: beside ? rect.left - width - 8 : viewport.left + 8,
             top: beside ? rect.top : viewport.top + 8 } : undefined);
     }
+    let candidatePage = 0;
     function renderPool(state) {
         const pending = state?.pendingEvent?.event;
-        const candidates = state?.eventPool || [], guided = (state?.discussion?.guide?.pool || []).filter(item => item.id !== pending?.id);
-        get('pool-count').textContent = `已抽取 ${pending ? 1 : 0} · ${state?.majorEvent ? '重大事件相关候选' : '普通候选'} ${candidates.length} · 本次方向候选 ${guided.length}`;
-        const key = JSON.stringify([state?.owner, pending, candidates, guided, state?.majorEvent?.id]);
+        const active = pending || state?.storyEpisode?.event || state?.majorEvent?.event
+            || (state?.progression?.started && !state.progression.awaitingNext ? state.progression.event : null);
+        const candidates = state?.eventPool || [];
+        const guided = (state?.discussion?.guide?.pool || []).filter(e => e.id !== pending?.id);
+        const key = JSON.stringify([state?.owner, state?.storyMode, !!pending, active, candidates, guided]);
         if (key === poolKey) return;
-        poolKey = key; const list = get('pool-list'); list.replaceChildren();
-        for (const [label, events] of [['已抽取 · 等待本轮生效', pending ? [pending] : []], [state?.majorEvent ? '重大事件相关事件池' : '普通事件池', candidates], ['本次讨论方向 · 仅生效一次', guided]]) {
-            if (!events.length) continue;
-            const heading = doc.createElement('h3'); heading.textContent = label; list.append(heading);
-            for (const event of events) {
-                const detail = doc.createElement('details'), title = doc.createElement('summary'), content = doc.createElement('p');
-                title.textContent = `${event.severity === 'major' ? '重大 · ' : ''}${event.title}`; content.textContent = event.content; detail.append(title, content); list.append(detail);
+        poolKey = key; candidatePage = 0;
+        const list = get('pool-list'), all = [...guided, ...candidates];
+        get('pool-count').textContent = (state?.storyMode ? '剧情候选' : '剩余候选') + ' · ' + all.length;
+        const el = (tag, value, cls) => {
+            const node = doc.createElement(tag);
+            if (value != null) node.textContent = value;
+            if (cls) node.className = cls;
+            return node;
+        };
+        const show = () => {
+            list.replaceChildren();
+            if (active) {
+                const hero = el('div', null, 'red-selected');
+                const detail = el('details');
+                detail.append(el('summary', '查看事件内容'), el('p', sceneDetail(active)));
+                hero.append(el('small', pending ? '本轮已抽取' : '当前事件'), el('h2', active.title),
+                    el('small', pending ? (state.progressionMode && !state.pendingEvent.confirmed ? '等待确认' : '下次回复时生效') : '持续推进中'), detail);
+                list.append(hero);
             }
-        }
-        if (!list.childNodes.length) { const empty = doc.createElement('p'); empty.textContent = state ? '事件池还没有内容。到随机事件页准备事件，或直接点击骰子。' : '请先打开一个聊天。'; list.append(empty); }
+            if (!all.length) {
+                list.append(el('p', state ? '暂无候选事件' : '请先打开一个聊天。','red-help')); return;
+            }
+            const rows = el('div', null, 'red-pool-rows');
+            const first = candidatePage * 4;
+            for (const [i, event] of all.slice(first, first + 4).entries()) {
+                const detail = el('details'), summary = el('summary');
+                const kind = first + i < guided.length ? '本次方向' : state.storyMode ? '长篇' :
+                    event.severity === 'major' ? '重大' : event.duration > 1 ? event.duration + ' 回合' : '瞬时';
+                summary.append(el('i', String(first + i + 1).padStart(2,'0')), el('span', event.title), el('small', kind));
+                detail.append(summary, el('p', sceneDetail(event))); rows.append(detail);
+            }
+            list.append(rows);
+            const pages = Math.ceil(all.length / 4);
+            if (pages < 2) return;
+            const pager = el('div', null, 'red-pager');
+            for (const step of [-1, 1]) {
+                const b = el('button', step < 0 ? '‹' : '›');
+                b.type = 'button'; b.setAttribute('aria-label', step < 0 ? '上一页' : '下一页');
+                b.onclick = () => { candidatePage = (candidatePage + pages + step) % pages; show(); };
+                pager.append(b);
+                if (step < 0) pager.append(el('small', (candidatePage + 1) + ' / ' + pages));
+            }
+            list.append(pager);
+        };
+        show();
     }
     function refresh() {
         director.syncDoupoMode();
         const state = director.state(), disc = state?.discussion, currentOwner = state?.owner || null;
         const sameChat = owner === currentOwner;
         const storyActive = Boolean(director.settingsState()?.storyMode);
+        directory.refresh(state || director.settingsState());
         const inDoupo = linked(context(),state);
         const storyLabel = inDoupo ? '斗破剧情' : '黄昏剧情';
-        if (inDoupo && storyIntro.open) closeStoryIntro();
+        if (storyIntro.open && (inDoupo || !sameChat || !storyActive)) closeStoryIntro();
+        if (storyIntro.open) refreshReading(state);
         for (const surface of [window, eventWindow, diceDock]) surface.classList.toggle('red-dusk', storyActive);
-        window.querySelector('[data-page="events"] .red-page-heading h2').textContent = storyActive ? storyLabel : '随机事件';
-        window.querySelector('[data-page="events"] .red-page-heading p').textContent = storyActive ? '读懂世界，让一段故事慢慢展开。' : '一点意外，让故事自然往前走。';
         for (const control of [storySwitch, storyHeadSwitch]) {
             control.textContent = inDoupo ? '斗破模式 ☀' : storyActive ? '剧情模式 ☀' : '随机模式 ☾';
             control.title = inDoupo ? '当前角色卡已自动进入斗破模式。'
@@ -310,11 +429,16 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         const guideStatus = get('guide-status'); guideStatus.replaceChildren();
         if (disc?.guide) {
             const text = doc.createElement('span');
-            text.textContent = director.discussion?.guideTask ? '正在准备本次方向…' : (disc.guide.pool.length ? '等待下一次事件 · 仅生效一次' : '本次方向尚未准备好');
+            const guidePreparing = director.discussion?.guideTask || director.fill?.guideId === disc.guide.id;
+            const guideReady = disc.guide.pool.length || state.pendingEvent?.guideId === disc.guide.id;
+            const deferred = !storyActive && !guideReady && (state.diceMode === 'instant' || state.progression?.started && !state.progression.awaitingNext);
+            text.textContent = guidePreparing ? '正在准备本次方向…' : deferred
+                ? (state.diceMode === 'instant' ? '已确认 · 下次即时投掷时使用' : '已确认 · 下一阶段生成时使用')
+                : (guideReady ? '等待下一次事件 · 仅生效一次' : '本次方向尚未准备好');
             const cancel = doc.createElement('button'); cancel.type = 'button'; cancel.dataset.window = 'cancel-guide'; cancel.textContent = '取消方向'; cancel.disabled = director.busy;
             guideStatus.append(text, cancel);
             const summary = doc.createElement('p'); summary.textContent = disc.guide.summary; guideStatus.append(summary);
-            if (!disc.guide.pool.length && !director.discussion?.guideTask) { const retry = doc.createElement('button'); retry.type = 'button'; retry.dataset.window = 'retry-guide'; retry.textContent = '重新准备'; guideStatus.append(retry); }
+            if (!guideReady && !guidePreparing && !deferred) { const retry = doc.createElement('button'); retry.type = 'button'; retry.dataset.window = 'retry-guide'; retry.textContent = '重新准备'; guideStatus.append(retry); }
             if (state.pendingEvent?.cycleKey && state.pendingEvent.guideId !== disc.guide.id) { const hint = doc.createElement('small'); hint.textContent = '当前已准备的回合保留原安排；本方向用于下一次新事件。'; guideStatus.append(hint); }
             if (!state.enabled) { const hint = doc.createElement('small'); hint.textContent = '请在设置中开启本聊天的随机事件导演。'; guideStatus.append(hint); }
         } else guideStatus.textContent = disc?.lastUsed ? '上次方向已使用并清空 · 新事件按普通设置生成' : (disc?.proposal ? '总结尚未应用' : '自由讨论 · 当前没有待用方向');
@@ -325,7 +449,8 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         button('clear').disabled = !state || running; input.disabled = !state;
         get('notice').textContent = notice || disc?.error || '';
         const pending = state?.pendingEvent?.event;
-        if (pendingId !== (pending?.id || null)) { pendingId = pending?.id || null; get('event-reveal').open = false; mini('reveal').open = false; eventNotice = ''; }
+        const current = state?.storyEpisode?.event || pending || state?.progression?.event || state?.majorEvent?.event;
+        if (pendingId !== (current?.id || null)) { pendingId = current?.id || null; get('event-reveal').open = false; mini('reveal').open = false; eventNotice = ''; }
         get('enable-events').checked = Boolean(state?.enabled); get('enable-events').disabled = !state;
         mini('enabled').checked = Boolean(state?.enabled); mini('enabled').disabled = !state;
         const diceMode = state?.diceMode || 'pool';
@@ -335,132 +460,167 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         mini('dice-mode').disabled = !state || director.busy || Boolean(director.fill || director.discussion?.guideTask || state.majorEvent || state.progression);
         get('event-count').textContent = state ? `${state.eventPool.length} / ${state.targetCount}` : '—';
         get('event-trigger-label').textContent = state?.diceMode === 'instant' ? '即时情境' : state?.progressionMode ? '事件推进' : state?.fixedRoundEnabled ? '固定回合触发' : '触发概率';
-        get('event-probability').textContent = state ? (state.diceMode === 'instant' ? '手动 · 一次' : state.progressionMode ? '每事件 3 回合' : state.fixedRoundEnabled ? `每 ${state.fixedRoundInterval} 回合` : `${state.triggerProbability}%`) : '—';
-        const actionRunning = Boolean(eventTask), rolling = diceAnimating || (eventTask?.owner === currentOwner && eventTask?.action === 'roll');
+        get('event-probability').textContent = state ? (state.diceMode === 'instant' ? '手动 · 一次' : state.progressionMode ? `每段 ${state.stageTurns} 回合` : state.fixedRoundEnabled ? `每 ${state.fixedRoundInterval} 回合` : `${state.triggerProbability}%`) : '—';
+        if (eventTask && (eventTask.owner !== currentOwner || eventTask.signal?.aborted && !director.fill && !director.discussion?.guideTask)) {
+            eventTask = null; eventNotice = '';
+        }
+        const actionRunning = Boolean(eventTask);
         const preparing = Boolean(director.fill || director.discussion?.guideTask);
+        for (const cancel of cancelButtons) cancel.hidden = !preparing;
+        window.querySelector('.red-pool-view .red-help').textContent = storyActive
+            ? '更新成功后替换候选，保留当前剧情和已展开回合。'
+            : '更新成功后替换候选，保留已抽取事件。';
         const failure = state?.refillStopped ? state.generationFailure : null;
         const failed = Boolean(failure && !preparing && !actionRunning);
         const needsConfirmation = Boolean(pending && state.diceMode !== 'instant' && state.progressionMode && !state.pendingEvent.confirmed);
-        get('event-label').textContent = pending ? (pending.instant ? '即时情境 · 等待本轮生成' : needsConfirmation ? '已抽取 · 等待确认' : state.progressionMode ? '已确认 · 等待本轮生成' : '已抽取 · 等待本轮生成') : (preparing || actionRunning ? '初月正在准备事件' : '下一次意外，尚未揭晓');
-        get('event-title').textContent = pending?.title || (state ? '让故事多一点可能' : '请先打开一个聊天');
-        get('event-hint').textContent = pending ? (pending.instant ? '即时情境事件已准备。下一次主聊天使用一次；临时候选池已丢弃，普通池保留。' : state.progressionMode
-            ? (needsConfirmation ? '可以查看内容、重新投掷，或确认并推进。未确认不会使用这个事件，也不会改变事件池方向。'
-                : state.progression?.stageIndex > 0 ? '后续已自动抽取，继续主聊天即可；同一事件展开三个成功回复回合后自动抽取下一个。'
-                    : '继续主聊天；成功生效后自动生成相关池并开始后续事件，每个后续展开三个回合。') : state.majorEvent && pending.id === state.majorEvent.id
-            ? `重大事件已准备，首次成功回复后开始计时，持续 ${state.majorEvent.duration} 回合。`
-            : '事件已准备，将在对应的正常生成中生效；成功回复后结束本次注入。') : '保持自然的随机触发，或亲手掷骰，迎接一个小变化。';
-        get('event-reveal').hidden = !pending; get('event-content').textContent = pending?.content || '';
+        get('event-label').textContent = needsConfirmation ? '等待确认' : pending ? '本轮事件' : current ? '事件进行中'
+            : preparing || actionRunning ? '初月正在准备事件' : '下一次意外，尚未揭晓';
+        get('event-title').textContent = current?.title || (state ? '让故事多一点可能' : '请先打开一个聊天');
+        get('event-hint').textContent = needsConfirmation ? '确认后开始推进，也可以重新投掷。'
+            : pending ? '下一次回复时生效' : current ? (current.summary || '继续主聊天以推进事件') : '亲手掷骰，看看下一幕。';
+        get('event-reveal').hidden = !current; get('event-content').textContent = sceneDetail(current);
         for (const confirm of [button('confirm-event'), confirmMini]) {
             confirm.hidden = !needsConfirmation; confirm.disabled = !state?.enabled || director.busy || preparing || actionRunning;
         }
         get('event-recent').textContent = state?.recentEvent?.title || '暂无';
         window.querySelector('.red-event-footnote').textContent = state?.diceMode === 'instant'
             ? '即时情境只生成当前活动相关的候选，随机抽取一次后丢弃临时池。每次投掷额外调用副 AI；不自动抽取，不启动持续推进。' : state?.progressionMode
-            ? '骰子打开操作小窗。确认起始事件后，每个后续持续三个成功回复回合，默认推进五个后续；可随时暂停或结束。'
+            ? '骰子打开操作小窗。确认起始事件后，后续事件会依次展开；可随时暂停或结束。'
             : '骰子打开操作小窗；勾选开启后，点击框内投掷按钮抽取事件。继续主聊天时生效，不会自动发送消息。';
         const stoppedNotice = state?.refillStopped && !preparing && !actionRunning ? '事件生成已暂停。' : '';
-        const failureNotice = failed ? [failure.message, failure.advice].filter(Boolean).join(' ') : '';
-        get('event-notice').textContent = failureNotice || state?.error || eventNotice || stoppedNotice || (!state?.enabled && state ? '已暂停；在骰子小窗或上方勾选“开启随机事件”后继续。' : '');
-        get('pool-notice').textContent = failureNotice || state?.error || eventNotice || stoppedNotice || '';
+        const failureText = failed ? failureNotice(failure) : '';
+        get('event-notice').textContent = failureText || state?.error || eventNotice || stoppedNotice || (!state?.enabled && state ? '已暂停；在骰子小窗或上方勾选“开启随机事件”后继续。' : '');
+        get('pool-notice').textContent = failureText || state?.error || eventNotice || stoppedNotice || '';
         // The die always remains draggable and can reopen the current event, even while a request is busy.
         button('roll').disabled = false; floatingDie.disabled = false;
         button('prepare-pool').disabled = !state?.enabled || director.busy || preparing || actionRunning;
         button('reroll').disabled = !state || director.busy || (preparing && !(state.majorEvent && !state.majorEvent.started && !director.discussion?.guideTask)) || actionRunning;
         button('regenerate-pool').disabled = !state?.enabled || director.busy || preparing || actionRunning;
-        get('dice-label').textContent = '打开骰子小窗';
-        button('roll').classList.toggle('red-is-rolling', rolling); floatingDie.classList.toggle('red-is-rolling', rolling);
-        floatingDie.classList.toggle('red-die-ready', Boolean(pending));
-        const diceTitle = '打开骰子小窗，查看事件或选择投掷；不会自动投掷';
-        floatingDie.title = diceTitle; button('roll').title = diceTitle;
+        const poolSize = state?.discussion?.guide?.pool?.length || state?.eventPool?.length || state?.targetCount;
+        dice.update(currentOwner, storyActive, poolSize, current);
+        const result = current?.rollNumber ? 'D' + current.rollFaces + ' · ' + current.rollNumber : '';
+        get('dice-label').textContent = result || '投掷设置';
+        const diceTitle = (result ? result + '，' : '') + '打开骰子小窗';
+        for (const die of [button('roll'), floatingDie]) {
+            die.title = diceTitle;
+            die.setAttribute('aria-label', diceTitle);
+        }
         floatingDie.setAttribute('aria-busy', String(actionRunning || preparing)); button('roll').setAttribute('aria-busy', String(actionRunning || preparing));
         diceDock.hidden = Boolean(director.settingsState()?.hideDice);
         const major = state?.progression || state?.majorEvent;
         const episode = storyActive ? state?.storyEpisode : null;
-        const compactStory = Boolean(episode && compactViewport.matches && !diceDock.hidden);
-        const cueEpisode = episode && !diceDock.hidden ? JSON.stringify([currentOwner, episode.id]) : null;
-        if (storyCueEpisode !== cueEpisode) {
-            storyCueEpisode = cueEpisode;
-            hideStoryCue();
-            if (cueEpisode && sameChat && episode.turns === 0 && state.enabled) showStoryCue();
+        const track = episode || major;
+        const item = track?.event || (!needsConfirmation && pending);
+        const ordinary = state?.majorEvent?.ordinary;
+        const kind = episode ? (inDoupo ? 'doupo' : 'story') : state?.progression ? 'chain' : major && !ordinary ? 'major' : 'normal';
+        const label = episode ? storyLabel : state?.progression ? '事件推进' : ordinary ? '普通事件' : major ? '重大事件' : '随机事件';
+        const stage = state?.progression;
+        const fraction = stage?.awaitingNext ? '待续' : stage?.stageIndex === 0 && !item?.danger ? '起始' : track
+            ? (track.ending === 'smart' && track.turns >= track.duration ? track.turns + ' 回合' : track.turns + '/' + track.duration)
+            : '待生效';
+        const stageText = stage?.stageIndex ? ' · ' + stage.stageIndex + '/' + stage.cycles : '';
+        const visible = !!(item && state.enabled && state.trackerDisplay !== 'hidden');
+        const flash = visible && !track && item.severity === 'flash';
+        const auto = visible && !flash && state.trackerDisplay === 'auto';
+        const identity = item ? JSON.stringify([currentOwner, item.id]) : null;
+        const progressId = visible ? JSON.stringify([identity, track?.turns, stage?.awaitingNext, auto]) : null;
+        const allowCue = state?.enabled && state.showArrivals !== false;
+        if (!sameChat || !allowCue || (identity ? identity !== storyCueEpisode : cueEvent?.id !== state?.recentEvent?.id)) hideStoryCue();
+        if (identity !== storyCueEpisode) {
+            storyCueEpisode = identity;
+            if (identity && sameChat && allowCue && !track?.turns && !stage?.awaitingNext) {
+                storyCue.dataset.kind = kind;
+                cueEvent = item;
+                cancelCue = playArrival(storyCue, item, storyActive, reducedMotion.matches, () => {
+                    hideStoryCue();
+                    if (!disposed) refresh();
+                });
+            }
         }
-        const progressTurn = compactStory ? JSON.stringify([currentOwner, episode.id, episode.turns]) : null;
-        if (storyProgressTurn !== progressTurn) {
-            storyProgressTurn = progressTurn;
-            if (compactStory) showStoryProgress();
+        const turn = !flash && storyCue.hidden ? progressId : null;
+        if (storyProgressTurn !== turn) {
+            storyProgressTurn = turn;
+            showDetails = false;
+            if (turn && auto && (track?.turns || !allowCue)) showStoryProgress();
             else resetStoryProgress();
         }
-        const expanded = compactStory && (storyProgressTimer !== null || storyProgressFade !== null);
-        // Keep the die anchored as the task card opens or closes above it.
-        const wasCompact = !storyProgressButton.hidden;
-        const compactLayoutChanged = compactStory !== wasCompact
-            || (compactStory && String(expanded) !== storyProgressButton.getAttribute('aria-expanded'));
-        const anchor = compactLayoutChanged && !diceDock.hidden ? floatingDie.getBoundingClientRect() : null;
-        storyProgressButton.hidden = !compactStory;
-        storyCountdown.hidden = !compactStory;
-        const hook = episode?.event.content.trim().match(/^[^\r\n。！？!?]+[。！？!?]?/)?.[0] || '';
-        storyHook.textContent = hook;
-        storyHook.hidden = !hook;
-        storyProgressButton.setAttribute('aria-expanded', String(expanded));
-        storyProgressButton.setAttribute('aria-label', expanded ? '收起剧情进度' : '查看剧情进度');
-        const showDockStoryCard = Boolean(episode && (!compactStory || expanded));
-        diceDock.classList.toggle('red-story-compact', compactStory);
-        diceDock.classList.toggle('red-major-active', storyActive ? showDockStoryCard : Boolean(major));
-        for (const card of [window.querySelector('[data-major-card]'), dockStatusCard]) {
-            card.hidden = !major;
-            card.querySelector('small').textContent = state?.progression ? '事件推进' : '重大事件';
-            card.querySelector('[data-major-role="title"]').textContent = state?.progression && state.pendingEvent?.confirmed ? pending?.title : major?.event.title || '';
-            card.querySelector('[data-major-role="turns"]').textContent = state?.progression
-                ? `${state.enabled ? '' : '已暂停 · '}${major.started ? (major.awaitingNext ? `等待准备下个事件 · 已完成 ${major.stageIndex} / ${major.cycles} 个后续`
-                    : `第 ${major.stageIndex} / ${major.cycles} 个后续 · 本事件剩余 ${major.stageRemaining} / 3 回合`) : `起始方向待生效 · 之后推进 ${major.cycles} 个后续`}` : major
-                ? `${state.enabled ? '' : '已暂停 · '}剩余 ${major.remaining} / ${major.duration} 回合${major.started ? (major.remaining === 1 ? ' · 本轮收尾' : '') : ' · 等待首次生效'}` : '';
-            card.querySelector('button').disabled = !major || director.busy || actionRunning;
-            card.querySelector('button').textContent = state?.progression ? '结束事件推进' : '结束重大事件';
-        }
-        diceFeedback.textContent = failed ? '生成失败' : (preparing || actionRunning ? '准备中…' : (pending ? (needsConfirmation ? '等待确认' : '本轮已启用') : eventNotice));
+        const expanded = visible && !flash && (!auto || showDetails || storyProgressTimer !== null || storyProgressFade !== null);
+        tracker.hidden = flash || !visible || !storyCue.hidden;
+        tracker.dataset.kind = kind;
+        tracker.classList.toggle('is-detail', showDetails);
+        dockStatusCard.hidden = !expanded;
+        storyProgressButton.hidden = flash || !visible || expanded;
+        storyProgressButton.setAttribute('aria-label', '展开' + label + '，' + fraction);
+        storyProgressButton.querySelector('b').textContent = fraction;
+        storyCountdown.hidden = !auto || showDetails;
+        storyHook.hidden = !showDetails;
+        storyHook.textContent = item?.summary || item?.content || '';
+        dockStatusCard.querySelector('small').textContent = label + stageText;
+        dockStatusCard.querySelector('strong').textContent = item?.title || '';
+        dockStatusCard.querySelector('[data-major-role="turns"]').textContent = fraction;
+        trackHead.setAttribute('aria-expanded', String(showDetails));
+        trackEnd.hidden = !track || !showDetails;
+        trackEnd.disabled = director.busy || actionRunning;
+        trackEnd.textContent = episode ? '结束当前剧情' : stage ? '结束事件推进' : ordinary ? '结束当前事件' : '结束重大事件';
+        const panel = window.querySelector('[data-major-card]');
+        panel.hidden = !track;
+        panel.querySelector('small').textContent = label + stageText;
+        panel.querySelector('strong').textContent = item?.title || '';
+        panel.querySelector('[data-major-role="turns"]').textContent = (state?.enabled ? '' : '已暂停 · ') +
+            (stage?.awaitingNext ? '等待准备下一阶段' : stage?.stageIndex === 0 && !item?.danger ? '起始事件待生效' : track ?
+                '已推进 ' + track.turns + ' 回合 · ' + (track.ending === 'smart' ? '智能收尾' : '共 ' + track.duration + ' 回合') : '');
+        panel.querySelector('button').disabled = !track || director.busy || actionRunning;
+        panel.querySelector('button').textContent = trackEnd.textContent;
+        diceFeedback.textContent = failed ? '生成失败' : preparing || actionRunning ? '准备中…' : needsConfirmation ? '等待确认' : '';
         mini('label').textContent = failed ? '生成失败 · 已暂停' : get('event-label').textContent;
-        mini('title').textContent = failed ? '事件未生成成功' : (preparing || actionRunning ? '正在准备事件…' : (pending?.title || (state ? '本轮暂无事件' : '请先打开一个聊天')));
-        mini('hint').textContent = failed ? `原因：${failure.message}` : !state?.enabled ? '已暂停。勾选上方开关后才会继续随机事件；主聊天可以正常使用。' : (preparing || actionRunning ? (director.fill?.kind === 'instant' ? '正在读取当前情境，生成临时候选并抽取一次…' : '准备完成后会在这里显示抽取结果。') : (pending ? get('event-hint').textContent : (director.busy ? '主 AI 正在生成，请稍后再投掷。' : state?.diceMode === 'instant' ? '每次投掷重新读取当前情境，临时生成并抽取一次。战斗只围绕战斗，约会只围绕约会；不会保存池子。' : '点击下方按钮抽取，继续主聊天时生效。')));
-        mini('reveal').hidden = !pending || failed || preparing || actionRunning; mini('content').textContent = pending?.content || '';
-        mini('notice').textContent = failed ? `已暂停自动生成。${failure.advice || ''}` : (preparing || actionRunning ? '' : (state?.error || eventNotice || stoppedNotice));
-        mini('failure-actions').hidden = !failure;
+        mini('title').textContent = failed ? failure.title || '事件未生成成功' : (preparing || actionRunning ? '正在准备事件…' : (current?.title || (state ? '本轮暂无事件' : '请先打开一个聊天')));
+        mini('hint').textContent = failed ? failure.hint || failure.message : !state?.enabled ? '已暂停。勾选上方开关后才会继续随机事件；主聊天可以正常使用。' : (preparing || actionRunning ? (director.fill?.kind === 'instant' ? '正在读取当前情境，生成临时候选并抽取一次…' : '准备完成后会在这里显示抽取结果。') : (current ? get('event-hint').textContent : (director.busy ? '主 AI 正在生成，请稍后再投掷。' : state?.diceMode === 'instant' ? '每次投掷重新读取当前情境，临时生成并抽取一次。战斗只围绕战斗，约会只围绕约会；不会保存池子。' : '点击下方按钮抽取，继续主聊天时生效。')));
+        mini('reveal').hidden = !current || failed || preparing || actionRunning; mini('content').textContent = sceneDetail(current);
+        mini('notice').textContent = failed ? failure.advice || '' : (preparing || actionRunning ? '' : (state?.error || eventNotice || stoppedNotice));
+        failureActions.hidden = !failure;
+        failureDetails.hidden = !failed || !failure.hint;
+        if (failureDetails.hidden || shownFailureId !== failure.id) failureDetails.open = false;
+        failureDetails.querySelector('p').textContent = failureDetails.hidden ? '' : failure.message;
+        const logHost = failureDetails.hidden || failure.formatStreak >= 3 ? failureActions : failureDetails;
+        if (logsButton.parentElement !== logHost) logHost.append(logsButton);
+        eventWindow.querySelector('footer').hidden = Boolean(failure);
         const retry = eventWindow.querySelector('[data-mini-action="retry"]');
         retry.disabled = !state?.enabled || director.busy || preparing || actionRunning;
         const rollMini = eventWindow.querySelector('[data-mini-action="roll"]');
         rollMini.textContent = '点击投掷';
-        rollMini.disabled = !state?.enabled || (pending ? button('reroll').disabled
+        if (state?.majorEvent) {
+            button('prepare-pool').disabled = button('regenerate-pool').disabled = true;
+            if (state.majorEvent.started) button('reroll').disabled = true;
+        }
+        rollMini.disabled = state?.majorEvent?.started || !state?.enabled || (pending ? button('reroll').disabled
             : director.busy || preparing || actionRunning || Boolean(failure));
-        retry.textContent = preparing || actionRunning ? '正在重试…' : '重试生成';
+        retry.textContent = preparing || actionRunning ? '正在重试…' : failure?.action || '重新生成';
         if (storyActive) {
             const title = episode?.event.title || (state?.storyHalted ? '剧情已停止' : '等待下一段剧情');
-            const hint = episode ? `依据 ${episode.reference || episode.date || state.storyReferenceLabel || state.storyDate || '当前剧情'} · 已展开 ${episode.turns} 回合。继续主聊天，主AI会判断何时完成；不满意可重新投掷。`
+            const hint = episode ? `依据 ${episode.reference || episode.date || state.storyReferenceLabel || state.storyDate || '当前剧情'} · 已展开 ${episode.turns} 回合。继续主聊天，按设定方式收尾；不满意可重新投掷。`
                 : inDoupo && !state.enabled ? '斗破联动已开启。勾选「开启随机事件」后即可投掷。'
-                    : state?.storyHalted || state?.storyManual ? '点击下方投掷，开始一段新的剧情。'
-                        : inDoupo ? '已启用斗破联动，投掷时会按本局进度准备剧情。'
-                            : '首次手动读取世界书后，准备相关资料并抽取剧情；主聊天仍由你发送。';
+                    : inDoupo ? '已启用斗破联动，投掷时会按本局进度准备剧情。'
+                        : indexed(state?.storyIndex) ? '剧情索引已保存。点击投掷即可准备下一段剧情。'
+                            : '请先手动读取世界书，建立剧情索引后再投掷。';
             get('event-trigger-label').textContent = '世界书剧情';
-            get('event-probability').textContent = inDoupo ? '斗破专属索引' : state?.storyIndex?.version === 2 ? state.storyDate || state.storyReferenceLabel || '无日期时参考提示词' : '等待读取时间索引';
+            get('event-probability').textContent = inDoupo ? '斗破专属索引' : indexed(state?.storyIndex) ? state.storyReferenceLabel || '索引已就绪' : '等待读取剧情索引';
             get('event-label').textContent = `${storyLabel} · ${episode ? '持续推进' : '尚未开始'}`;
-            get('event-title').textContent = title; get('event-hint').textContent = hint;
+            get('event-title').textContent = title;
+            get('event-hint').textContent = episode ? episode.event.summary || episode.reference || episode.date || '继续主聊天以推进剧情' : hint;
             get('event-reveal').hidden = !episode; get('event-content').textContent = episode?.event.content || '';
             window.querySelector('.red-event-footnote').textContent = inDoupo
                 ? '按本局进度从斗破专属索引准备剧情。可随时暂停、重投或结束。'
-                : '有日期按时间读取临近剧情，无日期参考当前注入的剧情；完整回复明确标记完成后进入下一段。可随时暂停、重投或结束。';
+                : '优先读取临近剧情，日期无法定位时参考当前提示词和近期正文。可随时暂停、重投或结束。';
             if (!failed && !preparing && !actionRunning) { mini('label').textContent = get('event-label').textContent; mini('title').textContent = title; mini('hint').textContent = hint; }
             if (preparing) mini('hint').textContent = inDoupo ? '正在核对本局进度，准备斗破剧情…'
-                : director.fill?.kind === 'story-index' ? '正在读取全部条目并标注剧情时间…' : '正在读取日期或当前提示词中的剧情，准备大纲…';
-            mini('reveal').hidden = !episode; mini('content').textContent = episode?.event.content || '';
+                : director.fill?.kind === 'story-index' ? indexProgress(state,director.fill) : '正在读取日期或当前提示词中的剧情，准备大纲…';
+            mini('reveal').hidden = !episode || failed; mini('content').textContent = episode?.event.content || '';
             button('reroll').disabled = !state?.enabled || director.busy || preparing || actionRunning;
             rollMini.disabled = !state?.enabled || director.busy || preparing || actionRunning || Boolean(failure);
-            for (const card of [window.querySelector('[data-major-card]'), dockStatusCard]) {
-                card.hidden = card === dockStatusCard ? !showDockStoryCard : !episode;
-                card.querySelector('small').textContent = card === dockStatusCard && episode && state.enabled ? `${storyLabel} · 进行中` : storyLabel;
-                card.querySelector('[data-major-role="title"]').textContent = title;
-                const turns = `已展开 ${episode?.turns || 0} 回合${state?.enabled ? '' : ' · 已暂停'}`;
-                card.querySelector('[data-major-role="turns"]').textContent = card === dockStatusCard ? turns
-                    : `${episode?.reference || episode?.date || state?.storyReferenceLabel || state?.storyDate || '当前剧情'} · ${turns}`;
-                card.querySelector('button').textContent = '结束当前剧情'; card.querySelector('button').disabled = director.busy || actionRunning;
-            }
         }
+        if (track && !episode && !failed && !preparing && !actionRunning) mini('hint').textContent = label + stageText + ' · ' + fraction + '　' + mini('hint').textContent;
+        button('reroll').disabled = failed ? retry.disabled : rollMini.disabled;
+        button('reroll').textContent = failed ? retry.textContent : pending || episode || state?.progression?.started && !state.progression.awaitingNext ? '重新投掷' : '点击投掷';
         if (state?.enabled && (director.fill?.waitingPrompt || director.discussion?.guideTask?.waitingPrompt)) {
             const title = '正在等待酒馆组装提示词…';
             const hint = '记忆插件或其他扩展可能正在处理请求，请稍候。';
@@ -468,20 +628,18 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
             mini('hint').textContent = hint;
             get('event-notice').textContent = get('pool-notice').textContent = title + hint;
         }
-        if (anchor) {
-            const dieRect = floatingDie.getBoundingClientRect(), dockRect = diceDock.getBoundingClientRect();
-            placeWidget(diceDock, { left: dockRect.left + anchor.left - dieRect.left, top: dockRect.top + anchor.top - dieRect.top });
-        }
+
         if (!failure) shownFailureId = null;
         const showFailure = failed && shownFailureId !== failure.id;
         if (showFailure) { shownFailureId = failure.id; eventWindow.hidden = false; }
-        renderPool(state); reflow();
+        renderPool(state); tour.refresh(); reflow();
         if (showFailure) positionEvent(true);
         if (page === 'logs') diagnosticsUI.refresh();
     }
-    async function eventAction(action) {
+    async function eventAction(action, fromPanel = false) {
+        if (missingPreset() && !['end-major','open-dice'].includes(action)) { eventWindow.hidden = true; open('settings'); return; }
         if (action === 'open-dice') { showEvent(); return; }
-        if (action === 'roll' || action === 'retry') showEvent();
+        if (!fromPanel && (action === 'roll' || action === 'retry')) showEvent();
         const state = director.state(), currentOwner = state?.owner;
         if (action === 'confirm-event') {
             if (director.confirmEvent()) eventNotice = '已确认，继续主聊天；成功生效后准备相关后续。';
@@ -490,29 +648,27 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         const cancellingMajor = action === 'end-major' || (action === 'reroll' && state?.majorEvent && !state.majorEvent.started);
         if (!state || (!state.enabled && !cancellingMajor) || eventTask || director.busy || (!cancellingMajor && (director.fill || director.discussion?.guideTask)) || (action === 'roll' && (state.pendingEvent || (state.refillStopped && state.generationFailure)))) return;
         const token = { action, owner: currentOwner }; eventTask = token;
-        if (action === 'roll' || action === 'reroll') {
-            diceAnimating = true; animationUntil = Date.now() + 650;
-            if (diceTimer) doc.defaultView.clearTimeout(diceTimer);
-            diceTimer = doc.defaultView.setTimeout(() => { diceTimer = null; diceAnimating = false; if (!disposed) refresh(); }, 650);
-        }
         try {
             eventNotice = action === 'roll' ? '正在投掷并准备事件…' : '正在更新事件池…';
-            const task = action === 'end-major' ? (state.storyMode ? director.story.end() : state.progression ? director.endProgression() : director.endMajor()) : action === 'retry' ? director.retryGeneration()
-                : action === 'reroll' ? director.reroll()
-                    : action === 'regenerate-pool' ? director.regeneratePool()
-                        : action === 'roll' ? director.rollNow() : director.refill(true); refresh();
-            const done = await task;
-            if (disposed || director.state()?.owner !== currentOwner) return;
+            const task = director.perform(action);
+            token.signal = (director.fill || director.discussion?.guideTask)?.controller.signal;
             refresh();
-                const current = director.state();
-                eventNotice = action === 'end-major' && done ? (current?.storyMode ? '当前剧情已结束，等待你再次投掷。' : '当前事件线已结束，恢复普通事件池。') : done ? (!['prepare-pool', 'regenerate-pool'].includes(action)
-                    ? (current?.progressionMode && !current.pendingEvent?.confirmed ? '事件已抽取，可以确认使用或重新投掷。' : '本轮事件已启用，继续主聊天即可。') : '事件池已更新，等待故事的下一幕。')
+            const done = await task;
+            if (disposed || eventTask !== token || director.state()?.owner !== currentOwner) return;
+            refresh();
+            const current = director.state();
+            if (!done && current?.pendingEvent && !current.refillStopped && !current.error) {
+                eventNotice = '暂无可替换的候选，已保留当前事件。'; return;
+            }
+            eventNotice = action === 'end-major' && done ? (current?.storyMode ? '当前剧情已结束，等待你再次投掷。' : '当前事件线已结束，恢复普通事件池。') : done ? (['prepare-pool', 'regenerate-pool'].includes(action)
+                    ? '事件池已更新，等待故事的下一幕。' : '')
                     : current?.poolGenerated && !current.eventPool.length && !current.discussion.guide && !current.refillStopped
                         ? '事件池已用完，请等待更新回合，或手动更新事件池。' : '本次未启用新事件，请检查连接或稍后重试。';
-        } catch (e) { if (!disposed && director.state()?.owner === currentOwner) eventNotice = e.message; }
-        finally { if (eventTask === token) eventTask = null; if (Date.now() >= animationUntil) diceAnimating = false; if (!disposed) refresh(); }
+        } catch (e) { if (!disposed && eventTask === token && director.state()?.owner === currentOwner) eventNotice = e.message; }
+        finally { if (eventTask === token) eventTask = null; if (!disposed) refresh(); }
     }
     async function send(text = input.value) {
+        if (missingPreset()) { open('settings'); return; }
         if (!String(text).trim() || director.discussion?.chatTask) return;
         const previous = input.value; notice = ''; input.value = '';
         try { await director.discussion.send(text); } catch (e) { input.value = previous; notice = e.message; }
@@ -521,7 +677,11 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
     function click(event) {
         const target = event.target.closest('button'); if (!target) return;
         if (target.dataset.size) { try { setSize(target.dataset.size, true); } catch (e) { notice = e.message; refresh(); } return; }
-        if (target.dataset.view) { view(target.dataset.view); return; }
+        if (target.dataset.view) {
+            view(target.dataset.view);
+            if (target.dataset.view === 'settings' && target.closest('.red-quick-row')) directory.show('trigger');
+            return;
+        }
         if (target.dataset.starter) { void send(target.dataset.starter); return; }
         const action = target.dataset.window; if (!action) return;
         notice = '';
@@ -542,7 +702,13 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
             else if (action === 'retry-guide') void director.discussion.prepareGuide();
             else if (action === 'clear') director.discussion.clearHistory();
             else if (action === 'roll') { showEvent(); return; }
-            else if (['reroll', 'prepare-pool', 'regenerate-pool', 'end-major', 'confirm-event'].includes(action)) { void eventAction(action); return; }
+            else if (action === 'reroll') {
+                if (missingSetup()) { open('settings'); return; }
+                if (director.state()?.refillStopped && director.state()?.generationFailure) { void eventAction('retry', true); return; }
+                void eventAction(director.state()?.pendingEvent || director.state()?.storyEpisode ? 'reroll' : 'roll', true);
+                return;
+            }
+            else if (['prepare-pool', 'regenerate-pool', 'end-major', 'confirm-event'].includes(action)) { void eventAction(action); return; }
         } catch (e) { notice = e.message; }
         refresh();
     }
@@ -551,12 +717,15 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
     };
     const launch = event => { const target = event.target.closest('[data-launch]'); if (target) open(target.dataset.launch); };
     const throwDice = () => {
-        if (eventWindow.hidden && tour.firstUse()) open('settings');
+        if (eventWindow.hidden && (tour.firstUse() || missingPreset())) open('settings');
         else if (eventWindow.hidden) showEvent();
         else eventWindow.hidden = true;
     };
     const change = event => {
         try {
+            if (event.target === get('enable-events') && event.target.checked && missingPreset()) {
+                event.target.checked = false; open('settings'); return;
+            }
             if (event.target === get('enable-events')) director.update({ enabled: event.target.checked });
             else if (event.target === get('persona')) { director.discussion.setPersona(event.target.value); notice = ''; }
             else if (event.target === get('default-persona')) {
@@ -572,7 +741,14 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
     const head = window.querySelector('header');
     const stopMainDrag = makeDraggable(window, head, { canDrag: () => !window.classList.contains('red-maximized') });
     const stopDiceDrag = makeDraggable(diceDock, floatingDie, { ignoreButtons: false });
-    const stopStoryProgressDrag = makeDraggable(diceDock, storyProgressButton, { ignoreButtons: false });
+    const stopStoryProgressDrag = makeDraggable(tracker, storyProgressButton, { ignoreButtons: false });
+    const stopTrackDrag = makeDraggable(tracker, trackHead, { ignoreButtons: false });
+    trackHead.addEventListener('click', () => {
+        showDetails = !showDetails;
+        if (showDetails) resetStoryProgress();
+        else if (director.state()?.trackerDisplay === 'auto') showStoryProgress();
+        refresh();
+    });
     const stopEventDrag = makeDraggable(eventWindow, eventWindow.querySelector('header'), { constrain: constrainEventWindow });
     const miniClick = event => {
         const action = event.target.closest('[data-mini-action]')?.dataset.miniAction;
@@ -583,7 +759,7 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
             catch (e) { eventNotice = e.message; }
             refresh();
         }
-        else if (['roll','retry'].includes(action) && missingConnectionField(director.connection?.read())) { eventWindow.hidden = true; open('settings'); }
+        else if (['roll','retry'].includes(action) && missingSetup()) { eventWindow.hidden = true; open('settings'); }
         else if (action === 'roll') void eventAction(director.state()?.pendingEvent || director.state()?.storyEpisode ? 'reroll' : 'roll');
         else if (action === 'retry') void eventAction('retry');
         else if (action === 'confirm-event') void eventAction('confirm-event');
@@ -592,7 +768,7 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
     };
     const miniChange = event => {
         if (event.target !== mini('enabled')) return;
-        if (event.target.checked && missingConnectionField(director.connection?.read())) {
+        if (event.target.checked && missingSetup()) {
             event.target.checked = false; eventWindow.hidden = true; open('settings'); return;
         }
         try {
@@ -605,7 +781,7 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
     floatingDie.addEventListener('click', throwDice);
     storyProgressButton.addEventListener('click', toggleStoryProgress);
     const majorEnd = () => { void eventAction('end-major'); };
-    diceDock.querySelector('[data-major-action="end"]').addEventListener('click', majorEnd);
+    trackEnd.addEventListener('click', majorEnd);
     eventWindow.addEventListener('click', miniClick);
     eventWindow.addEventListener('change', miniChange);
     doc.defaultView.addEventListener('resize', reflow);
@@ -621,15 +797,15 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
     observer?.observe(doc.body, { childList: true, subtree: true });
     refresh();
     return { refresh, open, dispose() {
-        disposed = true; if (diceTimer) doc.defaultView.clearTimeout(diceTimer);
+        disposed = true; dice.cancel();
         resetStoryProgress();
         hideStoryCue(); storyCue.remove();
-        stopMainDrag(); stopDiceDrag(); stopStoryProgressDrag(); stopEventDrag();
+        stopMainDrag(); stopDiceDrag(); stopStoryProgressDrag(); stopTrackDrag(); tracker.remove(); stopEventDrag();
         doc.defaultView.removeEventListener('resize', reflow);
         compactViewport.removeEventListener('change', refresh);
         doc.defaultView.visualViewport?.removeEventListener('resize', reflow);
         doc.defaultView.visualViewport?.removeEventListener('scroll', reflow);
-        diceDock.querySelector('[data-major-action="end"]').removeEventListener('click', majorEnd);
+        trackEnd.removeEventListener('click', majorEnd);
         eventWindow.removeEventListener('click', miniClick); eventWindow.remove();
         eventWindow.removeEventListener('change', miniChange);
         floatingDie.removeEventListener('click', throwDice); diceDock.remove();

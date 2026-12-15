@@ -1,4 +1,6 @@
 import { GenerationError } from './generation-errors.js';
+import { presetEntries } from './preset-filter.js';
+import { adaptedEntries, presetCopy, replaceCopy } from './preset-adaptation.js';
 
 export const HEADER_KEY = 'random_event_director_headers_v1';
 export const BUILTIN_HEADER_TEXT = `身份：
@@ -70,17 +72,41 @@ export function nativePreset(header, ctx) {
     }
     return preset;
 }
-function nativeMessages(raw, characterId) {
-    if (Array.isArray(raw.messages)) return raw.messages.filter(p => ROLES.has(p?.role) && typeof p.content === 'string' && p.content.trim())
-        .map(p => ({ role: p.role, content: p.content }));
-    const prompts = Array.isArray(raw.prompts) ? raw.prompts : [], orders = Array.isArray(raw.prompt_order) ? raw.prompt_order : [];
-    const ordered = orders.find(p => characterId != null && String(p.character_id) === String(characterId))
-        || orders.find(p => Number(p.character_id) === 100001) || orders.find(p => Number(p.character_id) === 100000) || orders[0];
-    const enabled = Array.isArray(ordered?.order)
-        ? ordered.order.filter(p => p.enabled !== false).map(p => prompts.find(q => q.identifier === p.identifier)).filter(Boolean)
-        : prompts.filter(p => p.enabled !== false);
-    return enabled.filter(p => !p.marker && typeof p.content === 'string' && p.content.trim())
-        .map(p => ({ role: ROLES.has(p.role) ? p.role : 'system', content: p.content }));
+// Luker can list an unselected preset before loading its body. Hydrate the
+// named record without switching the active preset or altering the user's chat.
+export function requireHeader(header) {
+    if (!header?.nativePresetName) throw new GenerationError('missing-preset', '请先在初月设置中选择酒馆预设。');
+    return header.nativePresetName;
+}
+
+export function loadHeaderBody(header, ctx, signal) {
+    const name = requireHeader(header);
+    if (presetCopy(ctx, name)) return null;
+    const manager = ctx.getPresetManager?.('openai');
+    if (!manager?.ensurePresetHydrated || manager.getCompletionPresetByName?.(name)?._summary !== true) return null;
+    return manager.ensurePresetHydrated(name, { signal });
+}
+
+export function headerEntries(name, ctx) {
+    const copy = presetCopy(ctx, name);
+    if (copy) return copy.entries;
+    const raw = nativePreset(nativeHeaderReference(name), ctx);
+    if (raw._summary === true) throw new GenerationError('missing-preset', '未能加载酒馆预设「' + name + '」的内容，请重新选择。');
+    return presetEntries(raw, ctx.characterId);
+}
+
+export function pinHeader(header, ctx) {
+    const name = requireHeader(header);
+    if (!presetCopy(ctx, name)) replaceCopy(ctx, name, headerEntries(name, ctx));
+}
+
+// Migrate an existing name-only choice on first use, without running AI analysis.
+export function pendingHeader(header, ctx, signal) {
+    if (presetCopy(ctx, requireHeader(header))) return null;
+    const loading = loadHeaderBody(header, ctx, signal);
+    if (loading) return loading.then(() => { signal?.throwIfAborted(); pinHeader(header, ctx); });
+    pinHeader(header, ctx);
+    return null;
 }
 export function nativeSampling(preset = {}) {
     const result = {}, aliases = { temperature: ['temperature'], top_p: ['top_p', 'top_p_openai'],
@@ -122,10 +148,10 @@ export function headerFromNative(raw, name = '导入的头部预设', characterI
     return normalizeHeader({ name, messages, generation });
 }
 export function headerMessages(raw, ctx) {
-    const name = raw?.nativePresetName || ctx.getPresetManager?.('openai')?.getSelectedPresetName?.();
-    const messages = name ? nativeMessages(nativePreset(nativeHeaderReference(name), ctx), ctx.characterId) : [];
-    return messages.map(m => ({ ...m, content: ctx.substituteParams ? ctx.substituteParams(m.content)
-        : m.content.replace(/\{\{\s*(char|user)\s*\}\}/g, (_, token) => String(token === 'char' ? ctx.name2 || '' : ctx.name1 || '')) }));
+    const name = requireHeader(raw);
+    const messages = adaptedEntries(ctx, name, headerEntries(name, ctx));
+    return messages.map(({ role, content }) => ({ role, content: ctx.substituteParams ? ctx.substituteParams(content)
+        : content.replace(/\{\{\s*(char|user)\s*\}\}/g, (_, token) => String(token === 'char' ? ctx.name2 || '' : ctx.name1 || '')) }));
 }
 export class HeaderLibrary {
     constructor({ storage, persist = () => {}, makeId = () => globalThis.crypto.randomUUID() }) { Object.assign(this, { storage, persist, makeId }); }

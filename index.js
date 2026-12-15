@@ -53,14 +53,11 @@ export function install(host = globalThis.SillyTavern, doc = globalThis.document
         persist: snapshot => snapshot.saveMetadata(), changed: () => ui?.refresh(),
         log: (...args) => console.warn(...args) });
     new Discussion(director);
-    const promptPreview = new PromptPreview(director, context, doc);
+    const promptPreview = new PromptPreview(director, context);
     director.readMainPrompt = (...args) => promptPreview.read(...args);
     const helperTrace = installTavernHelperTrace({ context, doc, record: (...args) => director.trace(...args) });
     diagnostics.refreshScripts = () => helperTrace.query();
-    requestTrace = installRequestTrace({ context, helperTrace, previewing: () => Boolean(promptPreview.task),
-        beforePreviewEvent: (event, payload) => promptPreview.markSettings(event, payload),
-        blockRequest: details => promptPreview.blockRequest(details), getEvent: () => {
-        if (promptPreview.task) return null;
+    requestTrace = installRequestTrace({ context, helperTrace, getEvent: () => {
         const state = director.state(), run = director.run;
         if (state?.forceInjection && run && !run.cycleKey && !run.completed && !run.stopped) director.intercept(run.type);
         return director.forcedEvent();
@@ -70,10 +67,13 @@ export function install(host = globalThis.SillyTavern, doc = globalThis.document
     function listen(name, fn, late = false) {
         if (!events[name]) return;
         const guarded = (...args) => {
-            if (promptPreview.task) {
-                if (name === 'GENERATE_AFTER_DATA') promptPreview.markAssembled(args[0], args[1]);
-                if (name === 'GENERATION_STARTED' && (promptPreview.start(args[1], args[2]) || promptPreview.task.started)) return;
-                if (['GENERATION_STOPPED', 'GENERATION_ENDED', 'MESSAGE_RECEIVED'].includes(name)) return;
+            if (name === 'GENERATION_STARTED' && args[2] === true) {
+                promptPreview.start(args[1], true);
+                return;
+            }
+            if (name === 'GENERATE_AFTER_DATA' && args[1] === true) {
+                promptPreview.assembled(args[0], true);
+                return;
             }
             try { const result = fn(...args); if (result?.catch) result.catch(e => director.fail(e)); }
             catch (e) { director.trace('宿主事件异常', 'error', errorCategory(e)); director.clear(); director.fail(e); }
@@ -90,13 +90,12 @@ export function install(host = globalThis.SillyTavern, doc = globalThis.document
         }
     }
     const interceptor = (_chat, _size, _abort, type) => {
-        if (promptPreview.task) return;
         // Synchronous, bounded work only. Never wait for the secondary AI or abort the host.
         try { director.intercept(type); } catch (e) { director.trace('注入异常', 'error', errorCategory(e)); director.clear(); director.fail(e); }
     };
     globalThis.randomEventDirectorInterceptor = interceptor;
     const refreshUI = () => { if (!ui) ui = mountUI(director, context, doc); ui?.refresh(); };
-    listen('APP_READY', () => { refreshUI(); rearmOutgoing(); });
+    listen('APP_READY', () => { director.restoreTrack(); refreshUI(); rearmOutgoing(); });
     listen('CHAT_CHANGED', () => { director.switchChat(); refreshUI(); });
     listen('CHAT_LOADED', () => { director.switchChat(); refreshUI(); });
     listen('GENERATION_STARTED', (...args) => { director.start(...args); rearmOutgoing(); ui?.refresh(); });
@@ -108,12 +107,12 @@ export function install(host = globalThis.SillyTavern, doc = globalThis.document
     listen('MESSAGE_SWIPED', id => director.invalidate('swipe', id));
     listen('MESSAGE_SWIPE_DELETED', id => director.invalidate('swipe', id));
     const userStop = event => { if (event.target?.closest?.('#mes_stop')) {
-        if (promptPreview.task) promptPreview.cancel(); else director.stop(true);
+        director.stop(true);
         ui?.refresh();
     } };
     doc.addEventListener?.('click', userStop, true);
     function observeRequest(payload, dryRun, stage, final = false) {
-        if (dryRun || promptPreview.task) return;
+        if (dryRun || payload?.dryRun === true) return;
         const state = director.state(), run = director.run;
         if (state?.enabled && state.forceInjection) {
             if (run && !run.cycleKey && !run.stopped && !run.completed && run.metadata === context().chatMetadata) {
@@ -211,13 +210,9 @@ export function install(host = globalThis.SillyTavern, doc = globalThis.document
     rearmOutgoing();
     refreshUI();
     function dispose() {
-        const previewDone = promptPreview.cancel();
-        const releaseTransport = () => {
-            requestTrace.dispose();
-            for (const [name, handler] of bindings) bus.removeListener(name, handler);
-        };
-        if (previewDone) void previewDone.then(releaseTransport, releaseTransport);
-        else releaseTransport();
+        promptPreview.cancel();
+        requestTrace.dispose();
+        for (const [name, handler] of bindings) bus.removeListener(name, handler);
         helperTrace.dispose();
         doc.removeEventListener?.('click', userStop, true);
         director.dispose(); ui?.dispose();
