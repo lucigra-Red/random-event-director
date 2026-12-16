@@ -33,7 +33,9 @@ test('默认值与副 AI 结构化输出：6 个事件，去重、本地 ID、�
     assert.ok(events.every(e => !e.id.startsWith('ai_') && e.status === 'available'));
     assert.throws(() => parseEvents('not JSON', 6));
     assert.throws(() => parseEvents('{"events":[{"title":"","content":""}]}', 6));
-    assert.equal(parseEvents('{"events":[{"title":"a","content":"b"},{"title":"c","content":"b"}]}', 6).length, 1);
+    const duplicates = '{"events":[{"title":"a","content":"b"},{"title":"c","content":"b"}]}';
+    assert.throws(() => parseEvents(duplicates, 6));
+    assert.equal(parseEvents(duplicates, 1).length, 1);
 });
 test('crypto 拒绝采样与加权选择边界；无 crypto 时不偷偷退化', () => {
     const values = [4294967295, 7];

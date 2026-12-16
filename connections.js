@@ -1,6 +1,6 @@
 export const CONNECTION_KEY = 'random_event_director_connection_v1';
 export function connectionConfig(raw = {}) {
-    return { mode: 'independent', needsConfirmation: raw.mode === 'current' || raw.needsConfirmation === true, excludeSampling: raw.excludeSampling === true,
+    return { mode: 'independent', needsConfirmation: raw.mode === 'current' || raw.needsConfirmation === true, excludeSampling: raw.excludeSampling === true, nonStreaming: raw.nonStreaming === true,
         endpoint: String(raw.endpoint || '').trim().slice(0, 2000),
         apiKey: String(raw.apiKey || '').trim().slice(0, 4000),
         model: String(raw.model || '').trim().slice(0, 200) };

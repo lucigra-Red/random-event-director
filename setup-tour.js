@@ -2,14 +2,15 @@ import { missingConnectionField } from './connections.js';
 import { plays, currentPlay } from './play-styles.js';
 import { linked } from './doupo.js';
 
+import { adapted } from './preset-adaptation.js';
+const playKey = 'random_event_director_play_confirmed';
 const completedKey = 'random_event_director_tour_v1';
 const progressKey = 'random_event_director_tour_step';
 const steps = [
-    ['welcome', '初次见面'],
     ['api', '连接副 AI', '[data-role="connection-host"]'],
     ['preset', '选择酒馆预设', '[data-role="header-host"]'],
+    ['adapt', '酒馆预设适配（可选）', '[data-role="header-host"]'],
     ['plays', '今天，想让故事如何发展？'],
-    ['romance', '绯慕 · 绮丽邂逅', '.red-plays'],
     ['ready', '导演就位'],
 ];
 const descriptions = {
@@ -23,19 +24,24 @@ export function setupTour(settings, director, context, startButton, navigate) {
     const page = settings.closest('[data-page="settings"]');
     const bubble = doc.createElement('aside'), panel = doc.createElement('section');
     bubble.className = 'red-tour-bubble';
-    bubble.innerHTML = `<small></small><button type="button" data-tour="skip">跳过引导</button>
+    bubble.innerHTML = `<small></small>
         <strong tabindex="-1" aria-live="polite"></strong><div class="red-tour-progress"><i></i></div>
         <div class="red-tour-actions"><button type="button" data-tour="prev">上一步</button>
         <button type="button" data-tour="next">下一步</button></div>`;
     panel.className = 'red-tour-panel';
     const button = action => bubble.querySelector('[data-tour="' + action + '"]');
     const next = button('next');
-    const firstUse = () => !context().extensionSettings?.[completedKey];
     const configured = () => !missingConnectionField(director.connection?.read());
-    let step = -1, target, skipApi = false;
+    let step = -1, target;
+    const chosen = () => !!(context().extensionSettings?.[playKey] || context().extensionSettings?.[completedKey] || linked(context(),director.state()));
+    const preset = () => director.settingsState()?.headerPreset?.nativePresetName;
+    const ready = () => configured() && !!preset() && chosen();
+    director.requireSetup = ready;
+    director.continueSetup = () => start();
+    const firstUse = () => !ready() || !context().extensionSettings?.[completedKey] || !!context().extensionSettings?.[progressKey];
     function remember(done = false) {
         const ctx = context(), data = ctx.extensionSettings;
-        if (!data || (!done && !firstUse())) return;
+        if (!data) return;
         if (done) { data[completedKey] = true; delete data[progressKey]; }
         else data[progressKey] = steps[step][0];
         ctx.saveSettingsDebounced?.();
@@ -43,13 +49,17 @@ export function setupTour(settings, director, context, startButton, navigate) {
     function refresh() {
         if (step < 0) return;
         const key = steps[step][0];
-        if (key === 'preset') next.disabled = !director.settingsState()?.headerPreset?.nativePresetName;
+        if (key === 'preset' || key === 'adapt') next.disabled = !preset()
+            || settings.querySelector('.red-headers')?.dataset.busy === 'true';
+        if (key === 'adapt') next.textContent = adapted(context(), preset()) ? '下一步' : '跳过适配';
         if (key === 'api') {
             const saved = director.connection?.read();
             next.disabled = !configured() || ['endpoint','model','apiKey'].some(k =>
-                settings.querySelector('[data-connection="' + k + '"]').value.trim() !== saved[k]);
+                settings.querySelector('[data-connection="' + k + '"]').value.trim() !== saved[k]) || ['nonStreaming','excludeSampling'].some(k =>
+                settings.querySelector('[data-connection="' + k + '"]').checked !== !!saved[k]);
         }
         if (key === 'plays') {
+            next.disabled = !chosen();
             const current = currentPlay(director.settingsState()), locked = linked(context(), director.state());
             for (const card of panel.querySelectorAll('[data-choice]')) {
                 card.disabled = locked || director.busy || Boolean(director.fill || director.discussion?.guideTask);
@@ -60,8 +70,9 @@ export function setupTour(settings, director, context, startButton, navigate) {
         }
     }
     function show(i) {
-        if (i > 1 && !configured()) i = 1;
-        if (i > 2 && !director.settingsState()?.headerPreset?.nativePresetName) i = 2;
+        if (i > 0 && !configured()) i = 0;
+        if (i > 1 && !preset()) i = 1;
+        if (i > 3 && !chosen()) i = 3;
         step = i;
         navigate('settings');
         const [key, title, selector] = steps[i];
@@ -79,19 +90,18 @@ export function setupTour(settings, director, context, startButton, navigate) {
         bubble.querySelector('strong').textContent = title;
         bubble.querySelector('i').style.width = ((i + 1) / steps.length * 100) + '%';
         button('prev').hidden = !i;
-        button('skip').hidden = key === 'ready';
+
         next.disabled = false;
-        next.textContent = !i ? '开始配置' : key === 'ready' ? '完成引导' : '下一步';
+        next.textContent = key === 'ready' ? '完成引导' : '下一步';
         settings.before(panel);
         const prompts = {
-            welcome: '<div class="red-tour-welcome"><b aria-hidden="true">☾</b><h2>每个故事，都值得一点意外。</h2><p>我是初月，你的导演。把最近的故事交给我，我会为下一幕准备几种可能。你可以亲自掷骰，也可以等意外自己找上门。</p></div>',
             api: '<p>初月使用独立的 AI 构思事件。请填写 API 地址和所需密钥，选择或输入模型后保存配置。</p>',
-            preset: '<p>请选择与副 AI 模型匹配的酒馆预设。初月会保存副本，刷新后可以继续使用。智能适配可选。</p>',
-            romance: '<p>想给故事加一点暧昧？开启绯慕就能体验「瑟瑟模式」。四种玩法都能搭配使用，切换时会保留你的选择。</p>',
+            preset: '<p>请选择与副 AI 模型匹配的酒馆预设。初月会保存副本，刷新后可以继续使用。下一步可选择是否适配。</p>',
+            adapt: '<p>可以直接跳过，沿用当前预设。若经常遇到格式错误，推荐使用智能适配或手动排除冲突条目。之后也能在设置里调整。</p>',
         };
         if (key === 'plays') {
             panel.innerHTML = `<p data-tour-current aria-live="polite"></p>
-                <p>${chat ? '点击切换会结束当前事件并清空旧候选。' : '选择将用于新聊天。'}也可以直接下一步，保留当前玩法。</p>
+                <p>${chat ? '点击切换会结束当前事件并清空旧候选。' : '选择将用于新聊天。'}请选择一种玩法。已有玩法可直接保留。</p>
                 <div class="red-tour-choices">${plays.filter(p => p.key !== 'dusk').map(p => `
                     <button type="button" data-choice="${p.key}" aria-pressed="false"><strong>${p.directorPreset.name}</strong>
                     <span>${descriptions[p.key]}</span><small>${p.hint} · ${p.settings.contextMessages} 层 · ${p.settings.targetCount} 个候选</small></button>`).join('')}</div>
@@ -132,18 +142,17 @@ export function setupTour(settings, director, context, startButton, navigate) {
         try {
             if (control.dataset.choice) {
                 director.applyPlay(control.dataset.choice);
+                context().extensionSettings[playKey] = true; context().saveSettingsDebounced?.();
                 director.changed(); refresh();
                 if (control.dataset.choice === 'dusk' && director.state()) director.requestStoryReading?.();
-            } else if (action === 'skip') finish('settings');
-            else if (action === 'prev') show(step === 2 && skipApi ? 0 : step - 1);
+            } else if (action === 'prev') show(step - 1);
             else if (action === 'next') {
                 refresh();
                 if (next.disabled) return;
                 if (step === steps.length - 1) finish(director.state() ? 'events' : 'settings');
-                else show(step === 0 && skipApi ? 2 : step + 1);
+                else show(step + 1);
             } else if (action === 'enable') {
-                if (!configured()) return show(1);
-                if (!director.settingsState()?.headerPreset?.nativePresetName) return show(2);
+                if (!ready()) return show(4);
                 if (!director.state()) return show(step);
                 director.update({ enabled: true });
                 director.changed();
@@ -163,18 +172,21 @@ export function setupTour(settings, director, context, startButton, navigate) {
         }
     }
     function start(restart = false) {
-        skipApi = !restart && configured();
         const resume = steps.findIndex(([key]) => key === context().extensionSettings?.[progressKey]);
-        show(restart || resume < 0 ? 0 : resume === 1 && skipApi ? 2 : resume);
+        show(restart ? 0 : resume >= 0 ? resume : !configured() ? 0 : !preset() ? 1 : !adapted(context(), preset()) ? 2 : 3);
     }
-    const saved = () => { if (step === 1) show(2); };
+    const saved = () => { if (step === 0) show(1); };
     bubble.onclick = panel.onclick = click;
+    settings.addEventListener('red-adaptation', refresh);
     settings.addEventListener('input', refresh);
     settings.addEventListener('change', refresh);
     settings.addEventListener('red-connection-saved', saved);
     startButton.onclick = () => start(true);
-    return { start, firstUse, stop, refresh, dispose() {
+    return { start, firstUse, stop, refresh, ready, dispose() {
         stop(); startButton.onclick = null;
+        delete director.requireSetup;
+        delete director.continueSetup;
+        settings.removeEventListener('red-adaptation', refresh);
         settings.removeEventListener('input', refresh);
         settings.removeEventListener('change', refresh);
         settings.removeEventListener('red-connection-saved', saved);

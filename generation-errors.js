@@ -1,3 +1,5 @@
+import { readObject } from './json-reader.js';
+
 export class GenerationError extends Error {
     constructor(reason, summary, { detail, httpStatus } = {}) {
         const label = httpStatus ? `${summary}（HTTP ${httpStatus}）` : summary;
@@ -21,21 +23,9 @@ export function readGenerationText(text, maxLength = Infinity, source = '副 AI'
     return text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
 }
 
-export function parseGenerationJSON(text, source = '副 AI') {
-    try { return JSON.parse(text); }
-    catch {
-        // Prefer the final complete fenced response over examples in reasoning text.
-        const body = text.slice(text.lastIndexOf('</think>') < 0 ? 0 : text.lastIndexOf('</think>') + 8);
-        const blocks = [...body.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)].reverse();
-        for (const [, code] of blocks) {
-            try { return JSON.parse(code); } catch { /* try the surrounding text */ }
-        }
-        const start = body.indexOf('{'), end = body.lastIndexOf('}');
-        if (start >= 0 && end > start) {
-            try { return JSON.parse(body.slice(start, end + 1)); } catch { /* incomplete response */ }
-        }
-        throw new GenerationError('invalid-json', `${source} 输出不是有效的 JSON`);
-    }
+export function parseGenerationJSON(text, source = '副 AI', options) {
+    try { return readObject(text, options); }
+    catch { throw new GenerationError('invalid-json', source + ' 输出不是有效的 JSON'); }
 }
 
 export function generationFailureSummary(error) {
@@ -59,6 +49,8 @@ export function describeFailure(error, target, previous) {
         hint = index ? '初月没能读懂 AI 返回的世界书索引。' : 'AI 返回的内容格式不正确，初月没能读取这次事件。';
     } else if (reason === 'empty-response' || reason === 'empty-events') {
         title = reason === 'empty-response' ? 'AI 没有返回内容' : 'AI 返回了空事件池';
+    } else if (reason === 'filtered-events') {
+        title = '候选不符合当前事件规则';
     } else if (reason === 'duplicate-events') {
         title = '这批事件都重复了';
     } else if (reason === 'oversized-response') {
@@ -89,7 +81,24 @@ export function failureNotice(failure) {
     return [failure.hint ? failure.title : failure.message, failure.advice].filter(Boolean).join(' ');
 }
 
+const statusAdvice = {
+    400: '接口拒绝了请求。请检查模型、请求参数和接口兼容性。若提示 Unauthorized，请核对密钥。',
+    401: '身份验证失败，请检查密钥和接口地址是否匹配。',
+    402: '请检查账号余额与计费状态。',
+    403: '访问被拒绝，请检查账号和模型权限。',
+    404: '请核对 API 地址、接口路径与模型 ID。',
+    408: '服务端等待请求超时，请检查网络后重试。',
+    413: '请求体过大，请减少读取楼层或精简预设。',
+    429: '请求受限，请检查额度和调用频率，稍后重试。',
+    500: '接口内部错误，请稍后重试或联系服务商。',
+    502: '网关没有收到有效响应，请检查上游线路。',
+    503: '服务暂时不可用，请稍后重试或切换线路。',
+    504: '网关等待上游超时，请稍后重试或更换线路。',
+    522: '网关连接源站超时，请检查服务商线路。',
+    524: '网关与源站间的请求超时。可稍后重试或切换模型、线路。初月的不限时选项无法解除网关限制。',
+};
 export function generationFailureAdvice(error, target) {
+    if (statusAdvice[error?.httpStatus]) return statusAdvice[error.httpStatus];
     const retry = target === 'story-index' ? '请重新读取世界书。' : '请点「重试」继续刚才的操作。';
     const reason = error instanceof GenerationError ? error.reason : error?.name === 'TimeoutError' ? 'timeout' : null;
     switch (reason) {
@@ -112,12 +121,13 @@ export function generationFailureAdvice(error, target) {
             return target === 'story-index' ? '通常重新读取世界书就能解决。' : '通常重新生成就能解决，无需修改设置。';
         case 'empty-response':
         case 'empty-events':
+        case 'filtered-events':
         case 'duplicate-events':
         case 'oversized-response':
             return retry;
         case 'request':
         case 'invalid-api-response':
-            return '请按错误码或小窗中的接口报错检查副 AI，必要时联系 API 服务商。';
+            return error.httpStatus ? '请按接口错误码检查副 AI 配置或联系服务商。' : '酒馆未提供可识别的 HTTP 错误码，请查看接口报错或酒馆后台。';
         default:
             return '';
     }

@@ -18,7 +18,7 @@ function fixture(mode, endingMode = 'fixed') {
     }) });
     const s = d.state();
     s.headerPreset = nativeHeaderReference('demo');
-    Object.assign(s, { enabled: true, injectionMode: 'system', triggerProbability: 0, endingMode, storyTurns: 2, doupoTurns: 3,
+    Object.assign(s, { enabled: true, targetCount: 1, injectionMode: 'system', triggerProbability: 0, endingMode, storyTurns: 2, doupoTurns: 3,
         majorEventTurns: 2, stageTurns: 2, progressionMode: mode === 'chain', progressionCycles: 2, poolGenerated: true });
     const event = { id: 'a', title: '初遇', content: '相遇', severity: mode === 'major' ? 'major' : 'ordinary', weight: 10, doupoNode: 0 };
     s.eventPool = [event];
@@ -144,7 +144,7 @@ test('命轨进行中确认方向，等到下一阶段再生成，取消后可�
     const calls = [];
     d.request = async (_, messages) => {
         calls.push(JSON.stringify(messages));
-        return JSON.stringify({ events: [{ title: '剧情', content: '线索' + calls.length }] });
+        return JSON.stringify({ events: Array.from({length:3}, (_,i) => ({ title: '剧情', content: '线索' + calls.length + '-' + i })) });
     };
     await d.rollNow(); d.confirmEvent(); start(); reply(); await d.refill();
     start(); reply();
@@ -183,6 +183,7 @@ test('即时投掷只在投掷时使用讨论方向，回复成功后清除', as
 });
 for (const empty of [true, false]) test((empty ? '空回' : '停止') + '后重投命轨，重生成只使用新事件一次', async () => {
     const { d, s, ctx, start, reply } = fixture('chain');
+    s.targetCount = 2;
     d.request = async () => JSON.stringify({ events: [{title:'甲',content:'甲出现'}, {title:'乙',content:'乙出现'}] });
     await d.rollNow(); d.confirmEvent(); start(); reply(); await d.refill();
     const first = s.pendingEvent.event.id;

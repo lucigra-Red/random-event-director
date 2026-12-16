@@ -1,6 +1,6 @@
 import { apiBase, connectionConfig, validateConnection } from './connections.js';
 import { requireHeader } from './headers.js';
-import { markSecondaryPayload } from './request-isolation.js';
+import { markSecondaryPayload, statusFor } from './request-isolation.js';
 import { GenerationError } from './generation-errors.js';
 
 const SAMPLING_KEYS = Object.freeze(['presence_penalty', 'frequency_penalty', 'top_p', 'top_k', 'temperature']);
@@ -79,7 +79,7 @@ export async function requestModels(ctx, connection, signal, fetchImpl = globalT
     }
 }
 
-export async function requestPool(ctx, messages, settings, signal, connection = {}) {
+export async function requestPool(ctx, messages, settings, signal, connection = {}, onProgress = () => {}) {
     const own = connectionConfig(connection);
     const send = (service, payload) => {
         const outbound = omitSampling(payload, own.excludeSampling);
@@ -97,10 +97,24 @@ export async function requestPool(ctx, messages, settings, signal, connection = 
     // Start with a fresh payload. Never inherit another connection's credentials, URL, body or headers.
     const payload = { chat_completion_source: 'custom', custom_url: endpoint,
         custom_include_headers: JSON.stringify({ Authorization: own.apiKey ? `Bearer ${own.apiKey}` : '' }),
-        custom_prompt_post_processing: '', model: own.model, messages, stream: false, n: 1, temperature: 0.8 };
+        custom_prompt_post_processing: '', model: own.model, messages, stream: !own.nonStreaming, n: 1, temperature: 0.8 };
     signal.throwIfAborted();
     try {
-        const result = await send(service, payload);
+        let result = await send(service, payload);
+        // Both hosts expose a stream factory yielding cumulative text, not deltas.
+        if (typeof result === 'function') result = result();
+        if (result?.[Symbol.asyncIterator]) {
+            let text = '';
+            for await (const frame of result) {
+                signal.throwIfAborted();
+                if (frame?.error) throw Object.assign(new Error(frame.error.message || '流式接口返回错误'), { status: frame.status ?? frame.error.code });
+                if (typeof frame?.text === 'string') text = frame.text;
+                else if (typeof frame?.choices?.[0]?.delta?.content === 'string') text += frame.choices[0].delta.content;
+                onProgress(text.length);
+            }
+            signal.throwIfAborted();
+            return text;
+        }
         if (result?.error) {
             const error = new Error(result.error.message || String(result.error));
             error.status = result.status ?? result.error.status ?? result.error.code;
@@ -115,11 +129,15 @@ export async function requestPool(ctx, messages, settings, signal, connection = 
     }
     catch (e) {
         const message = String(e?.message || (typeof e === 'string' ? e : ''));
-        const status = Number(e?.status ?? e?.statusCode ?? e?.response?.status
-            ?? message.match(/\b(?:HTTP(?: status)?|upstream status|Got response status)\s*:?\s*([45]\d\d)\b/i)?.[1]);
-        const httpStatus = Number.isInteger(status) && status >= 400 && status <= 599 ? status : undefined;
-        const detail = own.apiKey ? message.replaceAll(own.apiKey, '[已隐藏]') : message;
-        if (httpStatus === 408 || httpStatus === 504 || e?.name === 'TimeoutError'
+        const status = [e?.status, e?.statusCode, e?.response?.status,
+            message.match(/\b(?:HTTP(?: status)?|upstream status|Got response status|error code|status code)\s*:?\s*([45]\d\d)\b/i)?.[1],
+            message.match(/^\s*([45]\d\d)\b/)?.[1], statusFor(signal)].map(Number)
+            .find(n => Number.isInteger(n) && n >= 400 && n <= 599);
+        const httpStatus = status;
+        const safe = own.apiKey ? message.replaceAll(own.apiKey, '[已隐藏]') : message;
+        const detail = /<(!doctype|html|body)\b/i.test(safe) ? '接口返回网页错误页。' :
+            safe.replace(/(?:Bearer\s+|sk-)[^\s"']+/gi, '[已隐藏]').slice(0, 300);
+        if (httpStatus === 408 || httpStatus === 504 || httpStatus === 522 || httpStatus === 524 || e?.name === 'TimeoutError'
             || ['ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT'].includes(e?.code ?? e?.cause?.code)
             || !httpStatus && /^(?:timeout|request timeout|gateway timeout|request timed out)\b/i.test(message)) {
             throw new GenerationError('timeout', '副 AI 请求超时', { detail, httpStatus });

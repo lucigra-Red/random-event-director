@@ -1,4 +1,5 @@
 import { parseGenerationJSON, readGenerationText } from './generation-errors.js';
+import { checked } from './ai-output.js';
 import { chatIdentity } from './chat-identity.js';
 
 const STORE = 'random_event_director_preset_adaptations_v1';
@@ -65,6 +66,11 @@ export function savedAdaptation(ctx, name) {
     return ctx.extensionSettings?.[STORE]?.['preset:' + name];
 }
 
+export function adapted(ctx, name) {
+    const copy = presetCopy(ctx, name);
+    return !!copy && copy.adaptation?.revision === copy.revision && Array.isArray(copy.adaptation?.excluded);
+}
+
 export function adaptedEntries(ctx, name, entries) {
     const saved = savedAdaptation(ctx, name);
     if (!saved || !Array.isArray(saved.excluded) || saved.revision !== (presetCopy(ctx, name)?.revision ?? presetRevision(entries))) return entries;
@@ -76,8 +82,9 @@ export function saveAdaptation(ctx, name, value) {
     if (!ctx.extensionSettings) throw new Error('酒馆扩展设置不可用，无法保存。');
     const copy = presetCopy(ctx, name);
     if (copy) {
+        const previous = copy.adaptation;
         copy.adaptation = value;
-        ctx.saveSettingsDebounced?.();
+        try { ctx.saveSettingsDebounced?.(); } catch (error) { copy.adaptation = previous; throw error; }
         return;
     }
     const records = ctx.extensionSettings[STORE] ??= {};
@@ -97,11 +104,13 @@ export async function analyzePreset(director, ctx, state, entries, controller) {
         ].join('\n') },
         { role: 'user', content: JSON.stringify(entries.map(({ name, content, role }, i) => ({ number: i + 1, name, role, content }))) },
     ];
-    const result = await director.requestPoolAI(ctx, messages, state, controller, '预设分析超时', '预设分析已停止');
-    const text = readGenerationText(result);
-    const { exclude } = parseGenerationJSON(text) || {};
-    if (!Array.isArray(exclude) || exclude.some(n => !Number.isInteger(n) || n < 1 || n > entries.length)) {
-        throw new Error('AI 返回的条目编号无效，未更改原有适配结果。');
-    }
-    return [...new Set(exclude.map(n => n - 1))].sort((a, b) => a - b);
+    const result = await director.requestPoolAI(ctx, messages, state, controller, '预设分析超时', '预设分析已停止', 'adapt');
+    return checked(director, controller, () => {
+        const raw = parseGenerationJSON(readGenerationText(result))?.exclude;
+        const exclude = Array.isArray(raw) && raw.map(n => typeof n === 'string' && /^\d+$/.test(n.trim()) ? Number(n) : n);
+        if (!Array.isArray(exclude) || exclude.some(n => !Number.isInteger(n) || n < 1 || n > entries.length)) {
+            throw new Error('AI 返回的条目编号无效，未更改原有适配结果。');
+        }
+        return [...new Set(exclude.map(n => n - 1))].sort((a, b) => a - b);
+    });
 }

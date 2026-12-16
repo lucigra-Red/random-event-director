@@ -2,6 +2,7 @@ import { Director, uuid, KEY, DEFAULT_SETTINGS_KEY, hasV3Data } from './engine.j
 import { PresetLibrary } from './presets.js';
 import { HeaderLibrary } from './headers.js';
 import { ConnectionSettings } from './connections.js';
+import { isSecondaryPayload } from './request-isolation.js';
 import { requestPool } from './api.js';
 import { mountUI } from './ui.js';
 import { Discussion } from './discussion.js';
@@ -54,11 +55,11 @@ export function install(host = globalThis.SillyTavern, doc = globalThis.document
         persist: () => context().saveSettingsDebounced(), makeId: uuid });
     const connection = new ConnectionSettings({ storage: () => context().extensionSettings,
         persist: () => context().saveSettingsDebounced() });
-    const director = new Director({ context, request: (ctx, messages, settings, signal) => {
+    const director = new Director({ context, request: (ctx, messages, settings, signal, onProgress) => {
         const config = connection.read();
         requestTrace?.markSecondary(signal);
         director.trace('副 AI 连接', 'info', '使用当前副 AI 连接发送请求；请求内容和凭据不写入日志。', { connectionMode: config.mode }, undefined, '');
-        return requestPool(ctx, messages, settings, signal, config);
+        return requestPool(ctx, messages, settings, signal, config, onProgress);
     }, presets, headers, connection, diagnostics,
         inject: text => {
             const current = context(), wasActive = injectionActive;
@@ -138,6 +139,7 @@ export function install(host = globalThis.SillyTavern, doc = globalThis.document
     } };
     doc.addEventListener?.('click', userStop, true);
     function observeRequest(payload, dryRun, stage, final = false) {
+        if (isSecondaryPayload(payload)) return;
         if (dryRun || payload?.dryRun === true) return;
         const state = director.state(), run = director.run;
         if (state?.enabled && state.forceInjection) {

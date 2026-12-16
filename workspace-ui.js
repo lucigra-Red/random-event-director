@@ -4,6 +4,8 @@ import { settingsPages } from './settings-pages.js';
 import { failureNotice } from './generation-errors.js';
 import { setupTour } from './setup-tour.js';
 import { missingConnectionField } from './connections.js';
+import { reports } from './ai-output.js';
+import { mountOutputView } from './output-view.js';
 import { mountDiagnosticsUI } from './diagnostics-ui.js';
 import { makeDraggable, placeWidget, visibleViewport } from './window-placement.js';
 import { PERSONAS, PERSONA_PREFERENCES_KEY, discussionPersona, normalizePersona } from './personas.js';
@@ -159,7 +161,16 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
     }
     const button = name => window.querySelector(`[data-window="${name}"]`);
     const input = window.querySelector('textarea[aria-label="导演讨论输入"]');
-    const diagnosticsUI = mountDiagnosticsUI(window.querySelector('[data-page="logs"]'), director.diagnostics, doc);
+    const viewer = mountOutputView(window, eventWindow, director, context, () => {
+        eventWindow.hidden = true; window.hidden = false;
+        view('settings'); directory.show('api');
+        const manual = settings.querySelector('[data-header="manual"]');
+        manual.closest('details').open = true; manual.click(); manual.scrollIntoView({block:'center'});
+    });
+    const inspect = doc.createElement('button');
+    inspect.type = 'button'; inspect.textContent = '查看原始回复';
+    failureActions.after(inspect); inspect.hidden = true;
+    const diagnosticsUI = mountDiagnosticsUI(window.querySelector('[data-page="logs"]'), director.diagnostics, doc, viewer);
     let page = 'chat', owner = null, notice = '', eventNotice = '', pendingId = null, transcriptKey = '', poolKey = '', lastFocus = null;
     let disposed = false, eventTask = null, shownFailureId = null;
     let storyProgressTurn = null, storyProgressTimer = null, storyProgressFade = null;
@@ -293,7 +304,7 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         for (const tab of window.querySelectorAll('.red-tabs [data-view]')) tab.setAttribute('aria-pressed', String(tab.dataset.view === page));
         if (page === 'logs') diagnosticsUI.refresh();
     }
-    const missingPreset = () => !director.settingsState()?.headerPreset?.nativePresetName;
+    const missingPreset = () => !tour.ready();
     const missingSetup = () => missingConnectionField(director.connection?.read()) || missingPreset();
     function open(name = 'chat') {
         const missing = missingConnectionField(director.connection?.read());
@@ -578,6 +589,8 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         mini('reveal').hidden = !current || failed || preparing || actionRunning; mini('content').textContent = sceneDetail(current);
         mini('notice').textContent = failed ? failure.advice || '' : (preparing || actionRunning ? '' : (state?.error || eventNotice || stoppedNotice));
         failureActions.hidden = !failure;
+        inspect.hidden = !failed || !reports.has(failure);
+        inspect.onclick = inspect.hidden ? null : () => viewer.open(reports.get(failure));
         failureDetails.hidden = !failed || !failure.hint;
         if (failureDetails.hidden || shownFailureId !== failure.id) failureDetails.open = false;
         failureDetails.querySelector('p').textContent = failureDetails.hidden ? '' : failure.message;
@@ -632,7 +645,7 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         if (!failure) shownFailureId = null;
         const showFailure = failed && shownFailureId !== failure.id;
         if (showFailure) { shownFailureId = failure.id; eventWindow.hidden = false; }
-        renderPool(state); tour.refresh(); reflow();
+        renderPool(state); tour.refresh(); viewer.refresh(); reflow();
         if (showFailure) positionEvent(true);
         if (page === 'logs') diagnosticsUI.refresh();
     }
@@ -678,6 +691,7 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         const target = event.target.closest('button'); if (!target) return;
         if (target.dataset.size) { try { setSize(target.dataset.size, true); } catch (e) { notice = e.message; refresh(); } return; }
         if (target.dataset.view) {
+            if (target.dataset.view !== 'logs' && !tour.ready()) { tour.start(); return; }
             view(target.dataset.view);
             if (target.dataset.view === 'settings' && target.closest('.red-quick-row')) directory.show('trigger');
             return;
@@ -812,7 +826,7 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         storyProgressButton.removeEventListener('click', toggleStoryProgress);
         if (director.requestStoryReading === showStoryIntro) director.requestStoryReading = null;
         tour.dispose(); storyIntro.remove();
-        diagnosticsUI.dispose();
+        viewer.dispose(); diagnosticsUI.dispose();
         updateUI.dispose();
         observer?.disconnect(); menuButton.removeEventListener('click', fromMenu); menuButton.remove(); entry.removeEventListener('click', launch); entry.remove();
         window.removeEventListener('click', click); window.removeEventListener('change', change); input.removeEventListener('keydown', keydown);

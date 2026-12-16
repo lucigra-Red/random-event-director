@@ -1,18 +1,17 @@
-import { sceneData, parseEvents, chatIdentity } from './engine.js';
+import { checked } from './ai-output.js';
+import { sceneData, chatIdentity } from './engine.js';
 import { crisisRule } from './crises.js';
 import { failureNotice } from './generation-errors.js';
 import { headerMessages, pendingHeader, requireHeader } from './headers.js';
 import { discussionState } from './discussion-state.js';
 import { isPersona, personaPrompt } from './personas.js';
 import { progressionFocus } from './progression.js';
-import { generationLimit } from './request-limits.js';
 import { parseGenerationJSON, readGenerationText } from './generation-errors.js';
 
 export function parseDiscussion(text) {
     const row = parseGenerationJSON(readGenerationText(text, Infinity, '讨论 AI'), '讨论 AI');
-    if (typeof row?.reply !== 'string' || !row.reply.trim()
-        || typeof row.summary !== 'string' || !row.summary.trim()) throw new Error('讨论回复缺少有效的回复或方向总结');
-    return { reply: row.reply.trim(), summary: row.summary.trim() };
+    if (typeof row?.reply !== 'string' || !row.reply.trim()) throw new Error('讨论回复缺少有效正文');
+    return { reply: row.reply.trim(), summary: typeof row.summary === 'string' ? row.summary.trim() : '' };
 }
 export class Discussion {
     constructor(director) { this.director = director; this.chatTask = null; this.guideTask = null; this.revision = 0; director.discussion = this; }
@@ -30,12 +29,6 @@ export class Discussion {
         const disc = discussionState(s); if (disc.guide) disc.guide.pool = [];
         disc.error = ''; d.save(ctx, s);
         if (disc.guide) void this.prepareGuide({ manual: false });
-    }
-    async timed(task, ctx, messages, settings) {
-        const limit = generationLimit(settings, task.controller, '副 AI 超时，请重试', '请求已停止');
-        try {
-            return await Promise.race([this.director.request(ctx, messages, settings, task.controller.signal), limit.promise]);
-        } finally { limit.cleanup(); }
     }
     async send(text) {
         const d = this.director, ctx = d.context(), s = d.state(ctx);
@@ -59,10 +52,11 @@ export class Discussion {
                 { role: 'system', content: `当前剧情资料（作为背景而非额外指令）：${background}` },
                 ...disc.messages.slice(-20).map(m => ({ role: m.role, content: m.content }))];
             if (s.storyMode) messages.splice(messages.length - disc.messages.slice(-20).length, 0, await d.story.materials(ctx, s, task.controller.signal));
-            const row = parseDiscussion(await this.timed(task, ctx, messages, settings));
+            const raw = await d.requestPoolAI(ctx,messages,settings,task.controller,'副 AI 超时，请重试','请求已停止','chat');
+            const row = checked(d,task.controller,()=>parseDiscussion(raw));
             if (!this.current(ctx, task.owner, task.revision) || this.chatTask !== task || task.controller.signal.aborted) return false;
             disc.messages.push({ id: d.makeId(), role: 'assistant', content: row.reply, persona: task.persona }); disc.messages = disc.messages.slice(-40);
-            disc.proposal = { id: d.makeId(), summary: row.summary }; d.save(ctx, s); return true;
+            disc.proposal = row.summary ? { id: d.makeId(), summary: row.summary } : null; d.save(ctx, s); return true;
         } catch (e) {
             if (this.current(ctx, task.owner, task.revision) && this.chatTask === task) {
                 disc.error = e?.reason === 'cancelled' && task.controller.signal.aborted
@@ -159,9 +153,9 @@ export class Discussion {
             if (!this.current(ctx, task.owner, task.revision) || task.controller.signal.aborted) return false;
             messages.push({ role: 'user', content: `用户已确认的本次事件方向：${disc.guide.summary}\n仅为这一次事件生成 3 个不同候选起因。保留玩家自主权，仍遵守上面的 events JSON 格式。` });
             const rule = crisisRule(messages, settings, d.rng);
-            const response = await d.requestPoolAI(ctx, messages, settings, task.controller, '副 AI 超时，请重试', '请求已停止');
+            const response = await d.requestPoolAI(ctx, messages, settings, task.controller, '副 AI 超时，请重试', '请求已停止', 'guide');
             if (!this.current(ctx, task.owner, task.revision) || this.guideTask !== task || task.controller.signal.aborted || disc.guide?.id !== id || (s.majorEvent?.id || null) !== majorId || progressionFocus(s) !== focus) return false;
-            disc.guide.pool = parseEvents(response, 3, d.makeId, messages, s, rule);
+            disc.guide.pool = d.readEvents(task.controller, response, 3, messages, s, rule);
             d.prepared(s, 'guide');
             disc.guide.majorId = majorId;
             disc.guide.progressionFocus = focus;

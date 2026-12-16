@@ -77,13 +77,13 @@ test('强制：网络失败保留事件，重试新请求成功后才消费', as
     } finally { f.dispose(); }
 });
 
-test('强制：后台和自己的副 AI 也注入，但其成功不能消费正文事件', async () => {
+test('强制：后台仍注入，跳过初月自己的副 AI，但其成功不能消费正文事件', async () => {
     const f = fixture();
     try {
         f.start(); const signal = new AbortController().signal; f.trace.markSecondary(signal);
         await (await f.send('quiet')).json(); await (await f.send(undefined, signal)).json();
         f.reply(); f.d.end(); assert.ok(f.s.pendingEvent); assert.equal(f.s.recentEvent, null);
-        assert.ok(f.records.some(row => row[3]?.requestRole === 'secondary' && row[3]?.eventPresent));
+        assert.ok(f.records.some(row => row[3]?.requestRole === 'secondary' && !row[3]?.eventPresent && !row[3]?.forceInjection));
     } finally { f.dispose(); }
 });
 
@@ -192,12 +192,12 @@ test('正式入口接线：未调用拦截器时传输层仍绑定事件，副�
         s.eventPool = [{ id: 'e', title: '风暴', content: '风暴逼近', weight: 10 }];
         eventSource.emit('GENERATION_STARTED', 'normal', {}, false);
         await d.request(ctx, [{ role: 'user', content: '副请求' }], s, new AbortController().signal);
-        assert.ok(d.run.cycleKey); assert.equal(d.run.transportSucceeded, false); assert.ok(s.pendingEvent);
+        assert.ok(!d.run.cycleKey); assert.ok(!d.run.transportSucceeded); assert.ok(!s.pendingEvent);
         const response = await globalThis.fetch('/api/backends/chat-completions/generate', { method: 'POST', body: JSON.stringify({ messages: [{ role: 'user', content: '正文输入' }] }) });
         await response.json(); ctx.chat.push({ mes: '正文', gen_finished: 'done' });
         eventSource.emit('MESSAGE_RECEIVED', 1, 'normal'); eventSource.emit('GENERATION_ENDED');
         assert.equal(s.pendingEvent, null); assert.equal(s.recentEvent.id, 'e');
-        assert.equal(sent.length, 2); assert.ok(sent.every(p => p.messages.some(m => m.content.includes('风暴逼近'))));
+        assert.equal(sent.length, 2); assert.deepEqual(sent.map(p => p.messages.some(m => m.content.includes('风暴逼近'))), [false,true]);
         assert.ok(instance.diagnostics.entries.some(row => row.details.requestRole === 'secondary'));
     } finally { instance?.dispose(); globalThis.fetch = original; }
 });

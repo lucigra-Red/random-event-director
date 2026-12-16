@@ -5,7 +5,7 @@ import { config } from '../engine.js';
 import { mainPromptText } from '../main-prompt.js';
 import { nativeHeaderReference } from '../headers.js';
 
-const events = JSON.stringify({ events: [{ title: '新线索', content: '有人递来一封信。' }] });
+const events = JSON.stringify({ events: Array.from({length:10}, (_,i) => ({ title: '新线索', content: '有人递来一封信。' + i })) });
 function fixture() {
     const requests = [], nativeCalls = [], forwarded = [], handlers = new Map();
     const originalFetch = globalThis.fetch;
@@ -121,7 +121,7 @@ test('默认关闭：原资料生成，不模拟发送', async () => {
     const f = fixture(); try {
         f.s.useMainPromptContext = false;
         assert.equal(await f.d.refill(true), true); assert.equal(f.nativeCalls.length, 0);
-        const input = JSON.parse(f.requests[0].messages.at(-1).content);
+        const input = JSON.parse(f.requests[0].messages.findLast(m => m.role === 'user').content);
         assert.equal(input.background, '角色资料'); assert.equal(input.main_ai_input, undefined);
     } finally { f.dispose(); }
 });
@@ -139,14 +139,14 @@ test('首次生成主动读取当前提示词，保留草稿和事件，强制�
         assert.deepEqual(f.ctx.chat, before); assert.deepEqual(f.s.pendingEvent, pending);
         assert.deepEqual(f.s.cycles, {}); assert.equal(f.d.busy, false); assert.equal(f.s.fixedRoundProgress, 0);
         assert.equal(f.forwarded.length, 0); assert.equal(f.stats().restores, 0);
-        const input = JSON.parse(f.requests[0].messages.at(-1).content);
+        const input = JSON.parse(f.requests[0].messages.findLast(m => m.role === 'user').content);
         assert.ok(input.main_ai_input.includes('已获得钥匙')); assert.ok(!input.main_ai_input.includes('初月待用完整指令'));
         assert.ok(!JSON.stringify(f.requests).includes('PRIVATE')); assert.ok(!JSON.stringify(f.ctx.chatMetadata).includes('遗迹封印'));
         assert.ok(!JSON.stringify(f.d.diagnostics.entries).includes('遗迹封印'));
         assert.ok(f.d.diagnostics.entries.some(e => JSON.stringify(e).includes('提示词预览')));
         f.setWorld('新的世界书：城门关闭。最新记忆：钥匙已丢失。');
         assert.equal(await f.d.refill(true), true);
-        const current = JSON.parse(f.requests[1].messages.at(-1).content).main_ai_input;
+        const current = JSON.parse(f.requests[1].messages.findLast(m => m.role === 'user').content).main_ai_input;
         assert.ok(current.includes('钥匙已丢失')); assert.ok(!current.includes('已获得钥匙')); assert.equal(f.nativeCalls.length, 2);
         assert.equal(f.stats().stops, 0); assert.equal(f.forwarded.length, 0);
         f.ctx.stopGeneration();
@@ -158,7 +158,7 @@ test('首次生成主动读取当前提示词，保留草稿和事件，强制�
 test('文本补全预览截取不依赖 type 字段，模拟请求不发送', async () => {
     const f = fixture(); try {
         f.ctx.mainApi = 'textgenerationwebui'; assert.equal(await f.d.refill(true), true);
-        assert.equal(f.forwarded.length, 0); assert.ok(f.requests[0].messages.at(-1).content.includes('main_ai_input')); assert.ok(f.requests[0].messages.at(-1).content.includes('遗迹封印'));
+        assert.equal(f.forwarded.length, 0); assert.ok(f.requests[0].messages.findLast(m => m.role === 'user').content.includes('main_ai_input')); assert.ok(f.requests[0].messages.findLast(m => m.role === 'user').content.includes('遗迹封印'));
         assert.equal(f.draft.value, '/未发送草稿');
     } finally { f.dispose(); }
 });
@@ -199,7 +199,7 @@ test('确认讨论方向也主动取当前提示词；普通聊天不会生成�
     const f = fixture(); try {
         f.s.discussion.guide = { id: 'guide', summary: '希望获得线索', pool: [] };
         assert.equal(await f.d.discussion.prepareGuide(), true); assert.equal(f.nativeCalls.length, 1);
-        assert.ok(f.requests[0].messages.at(-1).content.includes('希望获得线索'));
+        assert.ok(f.requests[0].messages.findLast(m => m.role === 'user').content.includes('希望获得线索'));
         assert.ok(f.requests[0].messages.some(m => m.content.includes('main_ai_input')));
     } finally { f.dispose(); }
 });
@@ -246,7 +246,7 @@ test('模拟期间后台 quiet 请求可继续，不抢走正文参考或消费�
         f.background(); assert.equal(await f.d.refill(true), true);
         assert.equal(f.forwarded.length, 2); assert.equal(f.forwarded[0].body.type, 'quiet');
         assert.equal(f.forwarded[1].body.messages[0].content, '记忆插件独立请求');
-        const text = JSON.parse(f.requests[0].messages.at(-1).content).main_ai_input;
+        const text = JSON.parse(f.requests[0].messages.findLast(m => m.role === 'user').content).main_ai_input;
         assert.ok(text.includes('遗迹封印')); assert.ok(!text.includes('后台召回资料')); assert.deepEqual(f.s.cycles, {});
     } finally { f.dispose(); }
 });

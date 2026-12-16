@@ -1,4 +1,5 @@
 import { chatIdentity } from './engine.js';
+import { reports } from './ai-output.js';
 import { CURRENT_VERSION } from './updates.js';
 import { GenerationError } from './generation-errors.js';
 
@@ -73,7 +74,7 @@ export class Diagnostics {
         return this.scopes.get(owner);
     }
     begin() { return `生成 ${++this.runs}`; }
-    record(stage, status, message, details = {}, { owner, runId = '' } = {}) {
+    record(stage, status, message, details = {}, { owner, runId = '', sample } = {}) {
         if (!this.enabled) return;
         const safeDetails = Object.fromEntries(Object.entries(details).flatMap(([key, value]) => {
             if ((detailKeys.has(key) && (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))))
@@ -83,6 +84,7 @@ export class Diagnostics {
         }));
         this.entries.push({ id: ++this.sequence, time: this.now().toISOString(), scope: this.scope(owner), run: runId,
             stage, status, message, details: safeDetails });
+        if (sample) reports.set(this.entries.at(-1), sample);
         if (this.entries.length > this.limit) this.entries.splice(0, this.entries.length - this.limit);
         this.notify();
     }
@@ -90,7 +92,15 @@ export class Diagnostics {
     export(currentOnly = true) { return JSON.stringify({ plugin: '导演系统-初月', version: this.version,
         exportedAt: this.now().toISOString(), recording: this.enabled, logs: this.list(currentOnly) }, null, 2); }
     clear(currentOnly = true) {
-        const scope = this.scope(); this.entries = currentOnly ? this.entries.filter(row => row.scope !== scope && row.scope !== '会话') : []; this.notify();
+        const scope = this.scope();
+        this.entries = this.entries.filter(row => {
+            if (currentOnly && row.scope !== scope && row.scope !== '会话') return true;
+            const sample = reports.get(row);
+            if (sample?.failure) reports.delete(sample.failure);
+            reports.delete(row);
+            return false;
+        });
+        this.notify();
     }
     notify() { for (const fn of this.listeners) { try { fn(); } catch { /* diagnostics never interrupt generation */ } } }
     subscribe(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }

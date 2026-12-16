@@ -1,8 +1,9 @@
-import { choose, parseEvents, poolPrompt } from './engine.js';
+import { checked } from './ai-output.js';
+import { choose, poolPrompt } from './engine.js';
 import { GenerationError } from './generation-errors.js';
 import { crisisRule } from './crises.js';
 import { pendingHeader } from './headers.js';
-import { reading, requestReading, learnReading } from './story-text.js';
+import { reading, requestReading } from './story-text.js';
 import { indexed, startIndex, splitBatches, nextBatch, acceptBatch, missingIds, finishIndex, indexMessages, plotNames, castNames } from './story-index.js';
 import { parseStoryJSON, storyMaterials, storyMessage, storyPromptKey } from './story-worldbook.js';
 import { currentStoryTime } from './story-time.js';
@@ -26,9 +27,9 @@ export class StoryMode {
             d.trace('剧情索引', 'info', repair ? '正在补读遗漏或重复的条目' : '正在读取第 ' + (job.done + 1) + ' / ' + job.batches.length + ' 批',
                 { entries:ids.length, completed:job.rows.length, total:job.entries.length }, s.owner, '');
             d.changed();
-            const raw = await send(indexMessages(job, ids, last));
+            const raw = await send(indexMessages(job, ids, last), last ? 'finalIndex' : 'index');
             if (!current() || s.storyDraft !== job) return false;
-            acceptBatch(job, ids, parseStoryJSON(raw), last);
+            checked(d,task.controller,()=>acceptBatch(job, ids, parseStoryJSON(raw), last));
             if (!repair) job.done++;
             d.save(ctx, s);
             return true;
@@ -139,10 +140,10 @@ export class StoryMode {
         const checkReroll = () => {
             if (reroll && d.busy) throw new GenerationError('context-changed', '主聊天正在生成，已保留当前剧情，请稍后重投。');
         };
-        const send = async (messages) => {
+        const send = async (messages, kind = 'story') => {
             controller.signal.throwIfAborted();
             if (!this.current(ctx, s, epoch, controller.signal, indexOnly)) throw new Error('剧情准备已取消');
-            return d.requestPoolAI(ctx, messages, s, controller, '剧情准备超时', '剧情准备已取消');
+            return d.requestPoolAI(ctx, messages, s, controller, '剧情准备超时', '剧情准备已取消', kind);
         };
         try {
             const loading = !indexOnly && pendingHeader(s.headerPreset, ctx, controller.signal);
@@ -153,7 +154,7 @@ export class StoryMode {
                 if (indexOnly) return true;
                 checkReroll();
                 if (!replace && s.storyPoolReferenceKey === m.key && s.eventPool.length && (!shouldSelect || this.select(ctx,s,reroll))) return true;
-                const allowed = await unlocked(m,send);
+                const allowed = await unlocked(m, messages => send(messages,'unlock'), parse => checked(d,controller,parse));
                 const allowedIds = new Set(allowed.map(x => x.id));
                 const plan = reading(ctx, s, true);
                 const messages = poolPrompt(ctx,s,s.targetCount,s.useMainPromptContext ? await d.previewMainPrompt(ctx,s,controller.signal) : '', plan);
@@ -163,15 +164,13 @@ export class StoryMode {
                 messages.push({role:'user',content:JSON.stringify({已解锁节点:sources,设定:m.setting})},
                     {role:'system',content:'斗破联动：只从上述已解锁节点引出预计可展开 ' + s.doupoTurns + ' 回合的剧情。每项增加整数 nodeId。原著结局不可直接写成已发生。若无合适节点，以 nodeId 0 写本局眼前原创的小目标、打听消息或准备资源，不引入任何原著节点或跳过前置。不得把准备写成已经取得物品或完成门槛。沿用所选导演预设的风格，输出 events 数组。'});
                 const rule = crisisRule(messages, s, d.rng);
-                const json = parseStoryJSON(await send(messages));
-                const rows = Array.isArray(json?.events) ? json.events.filter(x => x && (x.nodeId === 0 || allowedIds.has(x.nodeId))) : [];
-                const events = parseEvents(JSON.stringify({events:rows}),s.targetCount,d.makeId,undefined,s,rule);
+                const raw = await send(messages, 'doupo');
+                const events = d.readEvents(controller,raw,s.targetCount,messages,s,{...rule, allowedNodes:allowedIds});
                 for (const e of events) delete e.castNote;
                 if (!this.current(ctx,s,epoch,controller.signal)) return false;
                 if (progressKey(ctx,s) !== m.key) throw new GenerationError('context-changed', '本局正文已变化，请重新核对剧情前置');
                 checkReroll();
-                learnReading(messages, json, s);
-                for (const e of events) e.doupoNode = rows.find(row => typeof row.content === 'string' && row.content.trim() === e.content).nodeId;
+
                 s.storyPoolReferenceKey = m.key; s.storyReferenceLabel = '斗破 · 本局剧情'; s.storyPoolDate = '';
                 s.doupoAllowed = [...allowedIds];
                 s.eventPool = events; s.poolGenerated = true; s.eventPoolGenerationTurn = ctx.chat.length;
@@ -191,8 +190,7 @@ export class StoryMode {
             }
             const rule = crisisRule(messages, s, d.rng);
             const response = await send(messages);
-            const json = parseStoryJSON(response);
-            const events = parseEvents(JSON.stringify(json), s.targetCount, d.makeId, messages, s, rule);
+            const events = d.readEvents(controller, response, s.targetCount, messages, s, rule);
             for (const event of events) {
                 if (s.storyIndex?.characterMode === 'fixed') delete event.castNote;
                 event.duration = s.storyTurns;

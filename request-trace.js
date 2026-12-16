@@ -1,5 +1,5 @@
 import { placeEventInMessages } from './outgoing-injection.js';
-import { stripOwnedInjection, requestGenerationType } from './request-isolation.js';
+import { stripOwnedInjection, requestGenerationType, noteStatus } from './request-isolation.js';
 import { inspectPrompt, bodyFailureMessages } from './diagnostics.js';
 
 const ownFolder = new URL('.', import.meta.url).pathname.split('/').filter(Boolean).at(-1);
@@ -55,23 +55,40 @@ function safeModel(value) {
 
 // Observe the body's existing consumer. No clone, parallel reader, or unbounded SSE buffer.
 export function observeResponse(response, finished) {
-    let ended = false, content = false, failed = !response.ok, received = false, tail = '', structuredRead = 0;
+    let unknown = false, recognized = false, ended = false, content = false;
+    let failed = !response.ok, received = false, tail = '', structuredRead = 0;
     const decoder = new TextDecoder();
     const finish = (ok, reason) => {
         if (ended || (ok && structuredRead)) return;
+        if (ok && tail.trim()) {
+            const line = tail.trim().replace(/^data:\s*/, '');
+            if (line !== '[DONE]') {
+                try { data(JSON.parse(line)); } catch { /* A partial frame is not a successful reply. */ }
+            }
+        }
         ended = true;
         const complete = ok && content && !failed;
-        finished(complete, complete ? undefined : reason || (failed ? 'api-error' : received ? 'no-model-content' : 'empty-body'));
+        finished(complete, complete ? undefined : reason || (failed ? 'api-error' : unknown && !recognized ? 'unrecognized-body' : received ? 'no-model-content' : 'empty-body'));
     };
     const readFailed = error => finish(false, error?.name === 'AbortError' ? 'cancelled'
         : error?.name === 'SyntaxError' ? 'invalid-json' : 'read-error');
     const data = value => {
         received = true;
-        if (value?.error) failed = true;
+        if (value?.error || value?.type === 'error' || value?.type === 'response.failed') failed = true;
+        if (value?.candidates?.some?.(c => c?.content?.parts?.some?.(p => !p.thought && p.text?.trim?.()))
+            || value?.delta?.text?.trim?.() || (value?.type === 'response.output_text.delta' && value.delta?.trim?.())
+            || value?.output?.some?.(o => o?.content?.some?.(p => p?.type === 'output_text' && p.text?.trim?.()))) content = true;
         const choices = Array.isArray(value?.choices) ? value.choices : [];
         if (typeof value === 'string' && value.trim()) content = true;
-        if (choices.some(c => c?.message?.content || c?.delta?.content || c?.text)
-            || value?.content || value?.token || value?.text || (Array.isArray(value?.results) && value.results.some(r => r?.text))) content = true;
+        const hasText = x => typeof x === 'string' ? x.length > 0
+            : Array.isArray(x) && x.some(p => !p?.thinking && (typeof p === 'string' ? p : p?.text));
+        if (choices.some(c => hasText(c?.message?.content) || hasText(c?.delta?.content) || c?.text)
+            || hasText(value?.content) || value?.token || value?.text || value?.results?.some?.(r => r?.text)) content = true;
+        if (value && typeof value === 'object' && !failed && !content) {
+            if (['choices','content','text','results','candidates','output'].some(k => Object.hasOwn(value,k))
+                || ['content_block_delta','response.completed','message_stop'].includes(value.type)) recognized = true;
+            else if (Object.keys(value).length && !value.usage) unknown = true;
+        }
     };
     const chunk = value => {
         if (ended) return;
@@ -187,7 +204,9 @@ export function installRequestTrace({ context, getEvent, record, helperTrace, on
         const started = now(), requestNumber = ++sequence, requestId = `请求 ${requestNumber}`;
         const stack = new Error().stack;
         const evidence = { ...callerEvidence(stack), ...helperEvidence(stack) };
-        const snapshot = snapshotEvent();
+        const signal = init?.signal ?? (isRequest ? input.signal : null);
+        const ownRequest = !!signal && secondarySignals.has(signal);
+        const snapshot = ownRequest ? null : snapshotEvent();
         let nextArgs = [input, init], details = { requestId, requestNumber, endpointType: route, ...evidence };
         let transportEvent = null;
         try {
@@ -198,15 +217,14 @@ export function installRequestTrace({ context, getEvent, record, helperTrace, on
             if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('unsupported');
             details.model = safeModel(payload.model);
             details.generationType = requestGenerationType(payload) || 'unknown';
-            const signal = init?.signal ?? (isRequest ? input.signal : null);
-            details.requestRole = signal && secondarySignals.has(signal) ? 'secondary'
+            details.requestRole = ownRequest ? 'secondary'
                 : ['quiet', 'impersonate'].includes(details.generationType) ? 'background'
                     : snapshot?.run ? 'foreground' : 'unknown';
             const identity = JSON.parse(bodyText);
             if (snapshot?.injection) stripOwnedInjection(identity, snapshot.injection);
-            const hash = await fingerprint(identity);
+            const hash = ownRequest ? null : await fingerprint(identity);
             // Never place a newly selected card's event into an earlier card's asynchronous request.
-            const current = snapshotEvent();
+            const current = ownRequest ? null : snapshotEvent();
             const sameChat = Boolean(snapshot && current && snapshot.metadata === current.metadata && snapshot.owner === current.owner);
             const stableEvent = sameChat && snapshot?.injection === current?.injection;
             if (hash && sameChat) {
@@ -241,6 +259,7 @@ export function installRequestTrace({ context, getEvent, record, helperTrace, on
         log('实际请求开始', 'info', '开始等待此请求的响应头；实际请求编号可与生成通知区分。', { ...details, activeRequests: active.size }, snapshot?.owner);
         try {
             const response = await forward(nextArgs);
+            if (ownRequest) noteStatus(signal, response.status);
             log('实际请求响应', response.ok ? 'success' : 'warn', response.ok ? '已收到响应头，等待正文读取结果。' : '接口返回 HTTP ' + response.status + '，本次请求未成功。',
                 { ...details, httpStatus: response.status, durationMs: Math.max(0, now() - started), outcome: 'response' }, snapshot?.owner);
             if (!response.ok) { active.delete(requestId); transport('failed'); return response; }
@@ -248,9 +267,9 @@ export function installRequestTrace({ context, getEvent, record, helperTrace, on
                 active.delete(requestId);
                 if (disposed) return;
                 log('实际请求正文完成', ok ? 'success' : 'warn', ok ? '调用方已读取完整模型响应。正文完成与宿主通知分别记录。'
-                    : bodyFailureMessages[reason],
+                    : bodyFailureMessages[reason] || '未识别响应结构，等待酒馆确认正文楼层。',
                     { ...details, bodyReason: reason, httpStatus: response.status, durationMs: Math.max(0, now() - started), outcome: ok ? 'complete' : 'incomplete', activeRequests: active.size }, snapshot?.owner);
-                transport(ok ? 'complete' : 'failed');
+                transport(ok ? 'complete' : reason === 'unrecognized-body' ? 'unknown' : 'failed');
             };
             try { return observeResponse(response, bodyFinished); }
             catch { bodyFinished(false, 'unobservable'); return response; }

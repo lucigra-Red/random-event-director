@@ -84,6 +84,8 @@ export function mountUI(director, context, doc = document) {
       <details class="red-advanced"><summary>高级设置<small>事件池 · 回合 · 超时</small></summary><div class="red-settings-grid">
         <div class="red-setting-row red-setting-wide"><label><input type="checkbox" data-setting="smartExtract"> 智能提取正文</label>
         ${settingHelp('智能提取正文', '<p>首次生成候选最多读取 4 层，同时识别最近一两条 AI 回复的格式。成功后按设定层数提取正文，尽量过滤状态栏、推演和双语原文。0 楼与用户输入保留原文，不参与识别。</p><p>识别失败保留原文，下次生成再试。不会单独调用 AI。开启提示词参考时优先使用酒馆组装的完整文本。</p>')}</div>
+        <div class="red-setting-row red-setting-wide"><label><input type="checkbox" data-setting="strictPool"> 严格事件池校验</label>
+        <small>默认自动修复格式，保留至少 60% 有效候选。勾选后要求完整 JSON 和全部有效候选。</small></div>
         <div class="red-setting-field"><label class="red-column">事件池目标数量<input class="text_pole" type="number" min="1" max="20" data-setting="targetCount"></label></div>
         <div class="red-setting-field"><label class="red-column">事件池更新上限（回合）<input class="text_pole" type="number" min="3" max="5" data-setting="expiryTurns"></label>
         ${settingHelp('事件池更新上限', '<p>每批事件池在 3 回合至设置上限之间随机选定更新回合。持续事件期间延后刷新，重大事件结束后换池。</p><p>到期前用完不自动补充，掷骰也不会提前补池；可手动更新事件池。到期时未用完的候选也会更新，已抽取的事件保留。</p>')}</div>
@@ -207,6 +209,10 @@ export function mountUI(director, context, doc = document) {
         if (!list.childElementCount) list.textContent = '暂无事件。';
     }
     function needsPreset() {
+        if (director.requireSetup && !director.requireSetup()) {
+            director.continueSetup?.();
+            return true;
+        }
         if (director.settingsState()?.headerPreset?.nativePresetName) return false;
         const control = root.querySelector('[data-header="selected"]');
         control.closest('details').open = true;

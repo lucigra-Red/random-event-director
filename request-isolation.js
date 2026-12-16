@@ -1,5 +1,10 @@
 const TYPES = new Set(['normal', 'regenerate', 'swipe', 'continue', 'append', 'quiet', 'impersonate', 'first_message']);
 const secondaryPayloads = new WeakSet();
+const statusBySignal = new WeakMap();
+export function noteStatus(signal, status) {
+    if (signal && status >= 400 && status <= 599) statusBySignal.set(signal, status);
+}
+export function statusFor(signal) { return statusBySignal.get(signal); }
 export function markSecondaryPayload(payload) { secondaryPayloads.add(payload); }
 export function isSecondaryPayload(payload) { return secondaryPayloads.has(payload); }
 export function requestGenerationType(payload) {

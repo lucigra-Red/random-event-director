@@ -1,3 +1,4 @@
+import { requestAI, checked, reports } from './ai-output.js';
 import { activeTrack, prepareTrack, endingPrompt, validFloor, recordFloor } from './event-progress.js';
 import { reading, requestReading, learnReading } from './story-text.js';
 import { chatIdentity } from './chat-identity.js';
@@ -24,7 +25,7 @@ function clearOldTurnMarkers(chat) {
     }
     return changed;
 }
-export const DEFAULTS = Object.freeze({ enabled: false, smartExtract: true, triggerProbability: 25, fixedRoundEnabled: false, fixedRoundInterval: 5, targetCount: 10,
+export const DEFAULTS = Object.freeze({ enabled: false, strictPool: false, smartExtract: true, triggerProbability: 25, fixedRoundEnabled: false, fixedRoundInterval: 5, targetCount: 10,
     refillThreshold: 2, expiryTurns: 5, feimu: false, feimuLevel: 'balanced', majorEventTurns: 5, stageTurns: 3, storyTurns: 5, doupoTurns: 5, endingMode: 'fixed', trackerDisplay: 'auto', diceMode: 'pool', storyMode: false, storyManual: false, progressionMode: false, progressionCycles: 5, contextMessages: 16, includeHiddenMessages: false, useMainPromptContext: false, hideDice: false,
     allowCrises: true, showArrivals: true,
     timeoutSeconds: 45, unlimitedGenerationTime: true, useCurrentModel: true, outgoingInjection: true, injectionMode: 'force', forceInjection: true, model: '', worldNotes: '', directorPreset: null, headerPreset: null });
@@ -51,7 +52,7 @@ export function config(raw = {}) {
         progressionCycles: clamp(raw.progressionCycles ?? raw.progressionTurns, 5, 1, 20),
         targetCount: clamp(raw.targetCount, 10, 1, 20), refillThreshold: clamp(raw.refillThreshold, 2, 0, 19),
         expiryTurns: clamp(raw.expiryTurns, 5, 3, 5), majorEventTurns: clamp(raw.majorEventTurns, 5, 1, 20), contextMessages: clamp(raw.contextMessages, 16, 1, 40),
-        smartExtract: raw.smartExtract !== false,
+        strictPool: raw.strictPool === true, smartExtract: raw.smartExtract !== false,
         includeHiddenMessages: raw.includeHiddenMessages === true,
         useMainPromptContext: raw.useMainPromptContext === true,
         hideDice: raw.hideDice === true,
@@ -97,26 +98,47 @@ export function uuid(cryptoApi = globalThis.crypto) {
     return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 export function parseEvents(text, count, makeId = uuid, messages, state, rule = {}) {
-    const output = parseGenerationJSON(readGenerationText(text));
-    const parsed = Array.isArray(output) ? { events: output } : output;
+    const strict = state?.strictPool === true, info = {};
+    const clean = readGenerationText(text);
+    const parsed = parseGenerationJSON(strict ? text.trim() : clean, '副 AI', { events:true, strict, info });
     if (!Array.isArray(parsed?.events)) throw new GenerationError('invalid-events', '副 AI 返回缺少 events 数组');
     if (!parsed.events.length) throw new GenerationError('empty-events', '副 AI 返回的事件列表为空');
-    const result = [], seen = new Set();
+    const result = [], seen = new Set(rule.excluded || []);
+    let duplicates = 0, filtered = 0;
     for (const row of parsed.events) {
-        if (!row || typeof row.title !== 'string' || typeof row.content !== 'string') continue;
-        const title = row.title.trim(), content = row.content.trim();
-        if (!title || !content || seen.has(content)) continue;
-        const danger = row.danger === true;
+        const body = row?.content ?? (!strict && (row?.description ?? row?.eventContent));
+        if (typeof body !== 'string' || !body.trim()) continue;
+        const content = body.trim();
+        let title = typeof row.title === 'string' ? row.title.trim() : '';
+        if (!title && !strict) title = Array.from(content.split(/[。！？\n]/)[0] || content).slice(0, 16).join('');
+        if (!title) continue;
+        if (seen.has(content)) { duplicates++; continue; }
+        if (row.content !== body || !row.title?.trim?.()) info.repaired = true;
+        const nodeId = !strict && typeof row.nodeId === 'string' && /^\d+$/.test(row.nodeId.trim()) ? Number(row.nodeId) : row.nodeId;
+        if (rule.allowedNodes && nodeId !== 0 && !rule.allowedNodes.has(nodeId)) { filtered++; continue; }
+        const danger = row.danger === true || row.danger === 'true';
         if (danger && (state?.allowCrises === false || result.some(e => e.danger) ||
-            !(rule.eligible || (rule.canon && row.canonDanger === true)))) continue;
+            !(rule.eligible || (rule.canon && row.canonDanger === true)))) { filtered++; continue; }
         seen.add(content);
         result.push({ id: makeId(), title, content, type: typeof row.type === 'string' ? row.type.slice(0, 40) : 'situation',
             weight: danger ? 20 : clamp(row.weight, 10, 1, 100),
             ...sceneFields(danger ? { ...row, severity: 'major' } : row),
+            ...(rule.allowedNodes ? { doupoNode: nodeId } : {}),
             ...(danger ? { danger: true } : {}), status: 'available' });
         if (result.length >= count) break;
     }
+    if (!result.length && filtered) throw new GenerationError('filtered-events', '候选均未通过危机或剧情前置检查');
+    if (!result.length && duplicates) throw new GenerationError('duplicate-events', '没有新的有效候选，事件内容重复');
     if (!result.length) throw new GenerationError('invalid-events', '副 AI 没有返回有效的事件起因');
+    const minimum = strict ? count : Math.ceil(count * 0.6);
+    if (result.length < minimum || (strict && parsed.events.length !== count)) {
+        throw new GenerationError('invalid-events', '目标 ' + count + ' 个，实际返回 ' + parsed.events.length + ' 个，有效 ' + result.length + ' 个。' +
+            (strict ? '已开启严格事件池校验。' : '至少需 ' + minimum + ' 个有效候选。'));
+    }
+    if (info.repaired || result.length < count || filtered || duplicates || result.length < parsed.events.length) {
+        rule.report?.('事件池自动修复', 'warn', (info.truncated ? '回复截断' : info.repaired ? '格式已修复' : '候选已筛选') +
+            '。目标 ' + count + ' 个，保留 ' + result.length + ' 个，丢弃完整条目 ' + (parsed.events.length - result.length) + ' 个。');
+    }
     learnReading(messages, parsed, state);
     return result;
 }
@@ -248,15 +270,11 @@ export class Director {
         this.changed();
         return text;
     }
-    async requestPoolAI(ctx, messages, settings, controller, timeoutMessage, cancelMessage) {
-        controller.signal.throwIfAborted();
-        const limit = generationLimit(settings, controller, timeoutMessage, cancelMessage);
-        try {
-            this.trace('副 AI 请求', 'info', '已准备好请求，正在等待副 AI 返回。', {}, settings.owner, '');
-            const response = await Promise.race([this.request(ctx, messages, settings, controller.signal), limit.promise]);
-            this.trace('副 AI 返回', 'success', '已收到副 AI 响应，开始解析结果。', { characters: typeof response === 'string' ? response.length : 0 }, settings.owner, '');
-            return response;
-        } finally { limit.cleanup(); }
+    requestPoolAI(...args) { return requestAI(this, ...args); }
+    readEvents(controller, text, count, messages, state, rule = {}) {
+        return checked(this, controller, () => parseEvents(text,count,this.makeId,messages,state,{
+            ...rule, report:(...args) => this.trace(...args),
+        }));
     }
     async poolMessages(ctx, state, count, signal) {
         const loading = pendingHeader(state.headerPreset, ctx, signal);
@@ -313,13 +331,18 @@ export class Director {
             presentation.action = '继续读取';
             const job = state.storyDraft;
             presentation.advice = '已保存 ' + job.rows.length + ' / ' + job.entries.length + ' 条。' +
-                (error?.reason === 'invalid-index' ? error.message : '') + ' 可点「继续读取」。';
+                (error?.reason === 'invalid-index' ? error.message : presentation.advice || '') + ' 可点「继续读取」。';
         }
         const { advice } = presentation;
         const details = { advice: advice || undefined, httpStatus: error instanceof GenerationError ? error.httpStatus : undefined };
-        this.trace(stage, 'error', [presentation.title, generationFailureSummary(error)].filter(Boolean).join(' · '), details, state.owner, '');
+        if (!reports.has(error)) this.trace(stage, 'error', generationFailureSummary(error), details, state.owner, '');
         state.refillStopped = true;
         const failure = { id: this.makeId(), target, message: String(error?.message || error || '未知错误').slice(0, 250), ...presentation };
+        if (reports.has(error)) {
+            const sample = reports.get(error);
+            sample.failure = failure;
+            reports.set(failure, sample);
+        }
         if (reroll) failure.reroll = true;
         failure.draw = draw;
         state.generationFailure = failure;
@@ -427,7 +450,7 @@ export class Director {
         if (activateDoupo) s.doupoChoice = 'on';
         if (!s.enabled) { this.runAbortCleanup?.(); this.runAbortCleanup = null; this.cancelFill(); this.clear(); this.run = null; this.busy = false; }
         this.save(ctx, s);
-        if (s.enabled && !this.busy && !activateDoupo) {
+        if (s.enabled && !this.busy && !activateDoupo && (!this.requireSetup || this.requireSetup())) {
             if (s.discussion.guide && !s.pendingEvent && !s.discussion.guide.pool.length) void this.discussion?.prepareGuide({ manual: false });
             else void this.refill();
         }
@@ -475,7 +498,10 @@ export class Director {
         if (!t || !(cycle.storyId === t.id || cycle.majorId === t.id ||
             (cycle.progressionId === t.id && cycle.progressionStage === t.stageIndex))) return;
         const result = recordFloor(t, id, message, key);
-        if (!result) return;
+        if (!result) {
+            this.trace('推进计数', 'skip', '该楼层已记入本段，或楼层位置早于本段起点。', { replyFloor: id, startFloor: t.startFloor });
+            return;
+        }
         const { marker, finished } = result;
         const smart = t.ending === 'smart' && (t.stageIndex !== 0 || t.event?.danger);
         const details = { startFloor: t.startFloor, replyFloor: id, turns: t.turns, duration: t.duration, closing: !!cycle.closing };
@@ -695,15 +721,15 @@ export class Director {
         }
         s.error = ''; this.save(ctx, s);
         this.discussion?.settingsChanged();
-        if (s.enabled) void this.refill();
+        if (s.enabled && (!this.requireSetup || this.requireSetup(ctx))) void this.refill();
     }
     applyConnection(raw) {
         if (this.busy) throw new Error('请等待主生成结束后再保存副 AI 配置');
         if (!this.connection) throw new Error('副 AI 连接配置不可用');
         const old = this.connection.read(), next = this.connection.save(raw);
-        if (JSON.stringify(old) !== JSON.stringify(next)) {
+        if (Object.keys(next).some(k => k !== 'nonStreaming' && next[k] !== old[k])) {
             this.cancelFill(); const ctx = this.context(), s = this.state(ctx);
-            if (s) { this.invalidatePool(s); s.error = ''; this.save(ctx, s); if (s.enabled) void this.refill(); }
+            if (s) { this.invalidatePool(s); s.error = ''; this.save(ctx, s); if (s.enabled && (!this.requireSetup || this.requireSetup(ctx))) void this.refill(); }
             this.discussion?.settingsChanged();
         }
         this.changed(); return next;
@@ -726,7 +752,7 @@ export class Director {
     refill(replace = false, { draw = false } = {}) {
         if (this.disposed) return Promise.resolve(false);
         const s = this.state();
-        if (!s?.enabled || (!replace && !s.headerPreset?.nativePresetName)) return Promise.resolve(false);
+        if (!s?.enabled || (this.requireSetup && !this.requireSetup()) || (!replace && !s.headerPreset?.nativePresetName)) return Promise.resolve(false);
         if (s.storyMode) return this.story.prepare({ replace, manual: replace, draw: draw || !replace });
         if (!replace && s.discussion.guide && !s.progression?.started && !s.pendingEvent && this.discussion)
             return this.discussion.prepareGuide({ manual: false, draw });
@@ -770,16 +796,14 @@ export class Director {
             if (controller.signal.aborted || this.disposed || epoch !== this.epoch || this.context().chatMetadata !== ctx.chatMetadata || !s.enabled)
                 throw new Error('事件生成已取消');
             const rule = crisisRule(messages, s, this.rng, replace ? [] : s.eventPool);
-            const response = await this.requestPoolAI(ctx, messages, s, controller, '事件生成超时', '事件生成已取消');
+            const response = await this.requestPoolAI(ctx, messages, s, controller, '事件生成超时', '事件生成已取消', 'pool', needed);
             if (this.disposed || controller.signal.aborted || epoch !== this.epoch || this.context().chatMetadata !== ctx.chatMetadata
                 || chatIdentity(this.context()) !== s.owner || !s.enabled) {
                 this.trace('事件池生成', 'skip', '请求已取消或聊天、配置已变化，丢弃这次返回。', {}, s.owner, ''); return false;
             }
-            const events = parseEvents(response, needed, this.makeId, messages, s, rule);
             const excluded = new Set([...(replace ? [] : s.eventPool), s.pendingEvent?.event,
                 ...Object.values(s.cycles).map(c => c.event)].filter(Boolean).map(e => e.content));
-            const accepted = events.filter(e => !excluded.has(e.content));
-            if (!accepted.length) throw new GenerationError('duplicate-events', '副 AI 返回的事件全部与已有事件重复');
+            const accepted = this.readEvents(controller, response, needed, messages, s, { ...rule, excluded });
             // A top-up keeps the original batch age; replacing/empty pool starts a new age.
             if (replace || !s.eventPool.length) {
                 s.eventPoolGenerationTurn = assistantTurns(ctx.chat);
@@ -1031,16 +1055,16 @@ export class Director {
         } else {
             run.transportPending = Math.max(0, run.transportPending - 1);
             if (phase === 'complete') run.transportSucceeded = true;
-            else run.transportFailed = true;
+            else if (phase !== 'unknown') run.transportFailed = true;
             const cycle = s.cycles[run.cycleKey];
-            if (cycle && !run.transportPending) cycle.skipRecovery = !run.transportSucceeded;
+            if (cycle && !run.transportPending) cycle.skipRecovery = !run.transportSucceeded && !!run.transportFailed;
             if (run.deferredReply && run.transportSucceeded && ctx.chat[run.deferredReply.id] === run.deferredReply.message) {
                 const reply = run.deferredReply; run.deferredReply = null;
                 // Host may emit MESSAGE_RECEIVED before the transport reader finishes.
                 this.receive(reply.id, reply.type);
             } else if (!run.transportPending && run.ended) {
                 this.busy = false;
-                if (run.transportSucceeded) this.restoreTrack();
+                if (run.transportSucceeded || (run.requestStatus === 'present' && !run.transportFailed && !run.transportPending)) this.restoreTrack();
                 this.changed();
             }
         }
@@ -1067,7 +1091,7 @@ export class Director {
         if (!run.completed && !run.stopped) {
             this.busy = false;
             this.clear();
-            if (run.transportSucceeded) this.restoreTrack();
+            if (run.transportSucceeded || (run.requestStatus === 'present' && !run.transportFailed && !run.transportPending)) this.restoreTrack();
             this.changed();
         }
     }
@@ -1134,6 +1158,7 @@ export class Director {
             if (this.disposed || this.run !== run || run.stopped || this.epoch !== epoch
                 || this.context().chatMetadata !== run.metadata) return;
             // MESSAGE_RECEIVED can precede GENERATION_ENDED. The queue waits for the host.
+            if (this.requireSetup && !this.requireSetup()) return;
             if (run.needsGuide && this.state()?.discussion.guide?.id === run.needsGuide)
                 void this.discussion?.prepareGuide({ manual: false });
             else void this.refill();
@@ -1377,10 +1402,10 @@ export class Director {
             messages.push({ role: 'system', content: instantEventInstruction(settings.targetCount) });
             if (guide) messages.push({ role: 'user', content: '根据本次讨论方向设计当前场景的候选：' + guide.summary });
             if (!current()) throw new Error('即时情境生成已取消');
-            const response = await this.requestPoolAI(ctx, messages, settings, controller, '即时情境生成超时', '即时情境生成已取消');
+            const response = await this.requestPoolAI(ctx, messages, settings, controller, '即时情境生成超时', '即时情境生成已取消', 'instant');
             if (!current()) return false;
             if (this.busy || instantContextKey(this.context(), settings) !== contextKey) throw new Error('准备期间聊天内容已变化，请重新投掷即时情境事件');
-            const candidates = parseEvents(response, settings.targetCount, this.makeId, messages, s);
+            const candidates = this.readEvents(controller, response, settings.targetCount, messages, s);
             const event = choose(candidates, this.rng);
             event.instant = true; event.severity = 'ordinary'; event.status = 'pending';
             const key = s.pendingEvent?.cycleKey || (this.run?.metadata === ctx.chatMetadata
