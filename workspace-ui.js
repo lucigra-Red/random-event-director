@@ -193,7 +193,23 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
     });
     const compactViewport = doc.defaultView.matchMedia('(max-width: 600px), (pointer: coarse)');
     const reducedMotion = doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)');
-    const dice = createDice(floatingDie.querySelector('canvas'), button('roll').querySelector('canvas'), reducedMotion);
+    const miniCanvas = floatingDie.querySelector('canvas');
+    const dice = createDice(miniCanvas, button('roll').querySelector('canvas'), reducedMotion);
+    function restoreDice() {
+        if (disposed || diceDock.hidden || miniCanvas.isConnected || !window.isConnected) return;
+        // Reuse the original elements to preserve drag position and click handlers.
+        if (!diceDock.isConnected) doc.body.append(diceDock);
+        if (!floatingDie.isConnected) diceDock.insertBefore(floatingDie, diceFeedback.parentNode === diceDock ? diceFeedback : null);
+        if (!miniCanvas.isConnected) floatingDie.append(miniCanvas);
+        placeWidget(diceDock);
+        dice.redraw();
+    }
+    function resumeDice(event) {
+        if (disposed || doc.hidden || (event.type === 'pageshow' && !event.persisted)) return;
+        if (event.type === 'pageshow') reflow();
+        if (!miniCanvas.isConnected) restoreDice();
+        else dice.redraw();
+    }
     storyCue.addEventListener('click', () => {
         const displayed = cueEvent;
         hideStoryCue();
@@ -517,7 +533,12 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
             die.setAttribute('aria-label', diceTitle);
         }
         floatingDie.setAttribute('aria-busy', String(actionRunning || preparing)); button('roll').setAttribute('aria-busy', String(actionRunning || preparing));
+        const wasHidden = diceDock.hidden;
         diceDock.hidden = Boolean(director.settingsState()?.hideDice);
+        if (!diceDock.hidden && wasHidden) {
+            if (miniCanvas.isConnected) dice.redraw();
+            else restoreDice();
+        }
         const major = state?.progression || state?.majorEvent;
         const episode = storyActive ? state?.storyEpisode : null;
         const track = episode || major;
@@ -799,6 +820,8 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
     eventWindow.addEventListener('click', miniClick);
     eventWindow.addEventListener('change', miniChange);
     doc.defaultView.addEventListener('resize', reflow);
+    doc.defaultView.addEventListener('pageshow', resumeDice);
+    doc.addEventListener('visibilitychange', resumeDice);
     compactViewport.addEventListener('change', refresh);
     doc.defaultView.visualViewport?.addEventListener('resize', reflow);
     doc.defaultView.visualViewport?.addEventListener('scroll', reflow);
@@ -807,11 +830,20 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
     const fromMenu = () => open('chat'); menuButton.addEventListener('click', fromMenu);
     function mountMenu() { const menu = doc.querySelector('#extensionsMenu'); if (menu && !menuButton.isConnected) menu.append(menuButton); }
     mountMenu();
-    const Observer = doc.defaultView?.MutationObserver; const observer = Observer ? new Observer(mountMenu) : null;
+    const Observer = doc.defaultView?.MutationObserver;
+    const observer = Observer ? new Observer(records => {
+        if (!menuButton.isConnected) mountMenu();
+        if (!miniCanvas.isConnected) restoreDice();
+        else if (records.some(record => record.target === miniCanvas)) dice.redraw();
+    }) : null;
     observer?.observe(doc.body, { childList: true, subtree: true });
+    // Assigning canvas width or height clears the bitmap, even for the same value.
+    observer?.observe(miniCanvas, { attributes: true, attributeFilter: ['width', 'height'] });
     refresh();
     return { refresh, open, dispose() {
-        disposed = true; dice.cancel();
+        disposed = true; dice.dispose();
+        doc.defaultView.removeEventListener('pageshow', resumeDice);
+        doc.removeEventListener('visibilitychange', resumeDice);
         resetStoryProgress();
         hideStoryCue(); storyCue.remove();
         stopMainDrag(); stopDiceDrag(); stopStoryProgressDrag(); stopTrackDrag(); tracker.remove(); stopEventDrag();

@@ -65,7 +65,9 @@ function render(n,from,to,progress,number,mini,die,warm){
  const {faces,v}=shape(n),{pts,spin}=project(v,progress,n,from,to);
  const shell=outline(pts,n),moving=progress>0&&progress<1;
  for(let tiny of [false,true]){
- const el=tiny?mini:die,c=el.getContext('2d');c.resetTransform();c.clearRect(0,0,el.width,el.height);c.translate(el.width/2,el.height*(tiny?.5:.445));let scale=tiny?.95:2;c.scale(scale,scale);c.lineCap='round';c.lineJoin='round';
+ const el=tiny?mini:die,c=el.getContext('2d');
+ if(!c || c.isContextLost?.()) continue;
+ c.resetTransform();c.clearRect(0,0,el.width,el.height);c.translate(el.width/2,el.height*(tiny?.5:.445));let scale=tiny?.95:2;c.scale(scale,scale);c.lineCap='round';c.lineJoin='round';
  function halo(y,r,color){let g=c.createRadialGradient(0,y,0,0,y,r);g.addColorStop(0,color);g.addColorStop(1,(warm?'#ff862c00':'#428aff00'));c.fillStyle=g;c.fillRect(-r,y-r,2*r,2*r)}
  halo(0,114,(warm?'#ff8e2670':'#49bfff70'));
  if(!tiny){
@@ -94,8 +96,17 @@ function render(n,from,to,progress,number,mini,die,warm){
 
 export function createDice(mini, die, reducedMotion) {
     const win = mini.ownerDocument.defaultView;
-    let previous, pose = 0, frame;
-    function cancel() { win.cancelAnimationFrame(frame); }
+    let previous, pose = 0, frame = null;
+    function cancel() {
+        if (frame !== null) win.cancelAnimationFrame(frame);
+        frame = null;
+    }
+    function redraw() {
+        // An active roll will paint the next frame itself. Never roll again on resume.
+        if (!previous || frame !== null) return;
+        render(previous.faces, pose, pose, 1, previous.number, mini, die, previous.warm);
+    }
+    for (const canvas of [mini, die]) canvas.addEventListener('contextrestored', redraw);
     function update(owner, warm, count, event) {
         const faces = event?.rollFaces || count || 10;
         const number = event?.rollNumber || '–';
@@ -111,9 +122,12 @@ export function createDice(mini, die, reducedMotion) {
         function tick(now) {
             const t = animate ? Math.min(1, Math.max(0, (now - start) / 1220)) : 1;
             render(faces, from, pose, t, number, mini, die, warm);
-            if (t < 1) frame = win.requestAnimationFrame(tick);
+            frame = t < 1 ? win.requestAnimationFrame(tick) : null;
         }
         tick(start);
     }
-    return { update, cancel };
+    return { update, redraw, dispose() {
+        cancel();
+        for (const canvas of [mini, die]) canvas.removeEventListener('contextrestored', redraw);
+    } };
 }

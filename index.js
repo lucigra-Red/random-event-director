@@ -239,6 +239,10 @@ export function install(host = globalThis.SillyTavern, doc = globalThis.document
     if (ctx.extensionPrompts?.[PROMPT_KEY]?.value) director.clear();
     if (ctx.chatMetadata?.[KEY] && !hasV3Data(ctx.chatMetadata[KEY])) director.state(ctx);
     refreshUI();
+    function onPageHide(event) {
+        // A cached page resumes with its existing plugin instance and event bindings.
+        if (!event.persisted) dispose();
+    }
     function dispose() {
         promptPreview.cancel();
         requestTrace.dispose();
@@ -247,10 +251,10 @@ export function install(host = globalThis.SillyTavern, doc = globalThis.document
         doc.removeEventListener?.('click', userStop, true);
         director.dispose(); ui?.dispose();
         if (globalThis.randomEventDirectorInterceptor === interceptor) delete globalThis.randomEventDirectorInterceptor;
-        globalThis.removeEventListener?.('pagehide', dispose);
+        globalThis.removeEventListener?.('pagehide', onPageHide);
         if (globalThis[INSTANCE_KEY]?.director === director) delete globalThis[INSTANCE_KEY];
     }
-    globalThis.addEventListener?.('pagehide', dispose, { once: true });
+    globalThis.addEventListener?.('pagehide', onPageHide);
     const instance = { director, diagnostics, dispose }; globalThis[INSTANCE_KEY] = instance;
     return instance;
 }

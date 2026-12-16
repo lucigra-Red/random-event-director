@@ -228,9 +228,12 @@
 .red-major-status span { color: #b6c2d8; font-size: 12px; }
 #red_director_dice_dock .red-major-status button { width: 100%; margin: 2px 0 0; padding: 7px 10px; min-height: 34px; border: 1px solid #64718a; border-radius: 7px; background: #22314a; color: #f4debb; font: inherit; cursor: pointer; }
 #red_director_dice_dock .red-major-status button:disabled { opacity: .55; cursor: default; }
-#red_director_dice_dock .red-floating-die { display: block; width: 64px; height: 70px; padding: 3px; margin: 0; background: transparent; border: 0; border-radius: 10px; box-shadow: none; cursor: pointer; transition: transform .18s; }
+#red_director_dice_dock .red-floating-die { display: block; width: 64px; height: 70px; padding: 3px; margin: 0; background: transparent; border: 0; border-radius: 10px; box-shadow: none; cursor: pointer; }
 #red_director_dice_dock .red-floating-die canvas { width:100%; height:auto; display:block; pointer-events:none; }
-#red_director_dice_dock .red-floating-die:hover:enabled { transform: translateY(-3px); }
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+    #red_director_dice_dock .red-floating-die canvas { transition: transform .18s; }
+    #red_director_dice_dock .red-floating-die:hover:enabled canvas { transform: translateY(-3px); }
+}
 #red_director_dice_dock .red-floating-die:focus-visible { outline: 2px solid #e5bd7f; outline-offset: 4px; }
 #red_director_dice_dock .red-floating-die:disabled { cursor: default; opacity: .5; }
 #red_director_dice_dock .red-dice-feedback { display: block; align-self: flex-end; max-width: 72px; width: 72px; text-align: center; white-space: normal; overflow-wrap: anywhere; padding: 3px 6px; border-radius: 5px; background: #101b2eef; pointer-events: none; }
