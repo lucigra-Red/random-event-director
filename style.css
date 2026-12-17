@@ -100,8 +100,9 @@
 #red_director_window .red-assistant { align-self: flex-start; }
 #red_director_window .red-thinking { font-size: .85em; color: var(--red-muted); margin: 0; }
 #red_director_window .red-proposal { flex: 0 1 auto; min-height: 80px; margin: 0 18px 8px; max-height: 36dvh; overflow: auto; }
-#red_director_window .red-summary-card { padding: 14px 16px; border: 1px solid #e3c18d; border-radius: 12px; background: linear-gradient(135deg, #f6e7cd, #ecd4ad); color: #423326; }
-#red_director_window .red-summary-card strong { display: block; padding-bottom: 8px; border-bottom: 1px solid #80604440; color: #654528; font-size: .96em; }
+#red_director_window .red-summary-card { padding: 14px 16px; border: 1px solid #f4dfb634; border-radius: 9px; background: #19253a; color: #fff1df; }
+#red_director_window.red-dusk .red-summary-card { background: #342533; }
+#red_director_window .red-summary-card strong { display: block; padding-bottom: 8px; border-bottom: 1px solid #f4dfb634; color: #ffda9f; font-size: .96em; }
 #red_director_window .red-summary-card p { margin: 10px 0 0; font-size: .94em; white-space: pre-wrap; overflow-wrap: anywhere; }
 #red_director_window .red-proposal > small { display: block; font-size: .75em; color: var(--red-muted); margin-top: 8px; text-align: center; }
 #red_director_window .red-window-actions { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -111,6 +112,12 @@
 #red_director_window [data-window="accept"]:hover:enabled, #red_director_window [data-window="send"]:hover:enabled { background: #bd8646; border-color: #f4d49f; }
 #red_director_window .red-window-notice { flex: none; margin: 0; padding: 0 18px; font-size: .85em; color: #f0cf97; overflow-wrap: anywhere; }
 #red_director_window .red-window-notice:empty, #red_director_window .red-event-notice:empty { display: none; }
+#red_director_window .red-discussion-notice { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; }
+#red_director_window .red-discussion-notice .red-window-notice { flex: 1; min-width: 0; padding-right: 0; }
+#red_director_window .red-discussion-notice button {
+    display: inline-grid; place-items: center; flex: none; margin: 0 12px 5px auto;
+    width: 36px; min-height: 36px; padding: 0; border-radius: 50%; font: 20px/1 system-ui, sans-serif;
+}
 #red_director_window .red-composer { flex: none; display: flex; align-items: flex-end; gap: 8px; padding: 12px 18px 7px; border-top: 1px solid #38455e80; }
 #red_director_window .red-composer textarea { flex: 1; max-height: 150px; min-height: 65px; padding: 10px 12px; border-radius: 12px; }
 #red_director_window .red-chat-footer { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 18px 12px; }
@@ -527,8 +534,9 @@
 #red_director_window.red-dusk .red-major-status, #red_director_dice_dock.red-dusk .red-major-status { background: #352832f5; border-color: #b78561; color: #f4d6b4; }
 #red_director_dice_dock.red-dusk .red-major-status span { color: #ceb0a4; }
 #red_director_story_cue {
-    position: fixed; z-index: 10003; top: calc(env(safe-area-inset-top, 0px) + 46px);
-    right: calc(env(safe-area-inset-right, 0px) + 5px); width: min(310px,76vw); aspect-ratio:320/184;
+    position: fixed; z-index: 10003;
+    top: max(calc(env(safe-area-inset-top, 0px) + 42px), 12%);
+    left: 25%; width: 50%; height: clamp(120px, 16vh, 200px);
     background:none; border:0; margin:0; padding:0; cursor:pointer; box-shadow:none;
 }
 #red_director_story_cue[hidden] { display:none !important; }
@@ -540,7 +548,14 @@
     mask-composite:intersect;
 }
 #red_director_story_cue:is([data-arrival="4"],[data-arrival="5"])::before { background:rgba(28,17,35,.39); }
-#red_director_story_cue canvas { display:block; position:relative; width:100%; height:auto; pointer-events:none; }
+#red_director_story_cue canvas {
+    display: block; position: absolute; inset: -7% 0 auto; width: 100%; height: 114%;
+    object-fit: contain; pointer-events: none;
+}
+@media (max-width: 640px) {
+    #red_director_story_cue { left: 5%; width: 90%; height: clamp(110px, 18vw, 140px); }
+    #red_director_story_cue canvas { top: -3%; height: 106%; }
+}
 /* Independent quest tracker. Only the visible controls intercept taps. */
 #red_event_tracker, #red_director_story_cue { --ink: 16 32 53; --light: #c8e5ff; }
 :is(#red_event_tracker,#red_director_story_cue)[data-kind="chain"] { --ink: 16 28 53; --light: #ffda96; }
@@ -870,7 +885,7 @@ dialog.red-response-view section { white-space:pre-wrap; overflow-wrap:anywhere;
 #red_director_window .red-directory small {margin-left:auto;font:12px system-ui;color:var(--red-muted);max-width:38%;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
 #red_director_window #random_event_director_panel .red-directory button:hover {color:var(--red-gold);background:#ffffff08}
 #red_director_window.red-window #random_event_director_panel :is(.red-settings-section:not(.red-plays),.red-advanced,.red-connection,.red-headers,.red-presets),
-#red_director_window.red-window :is(.red-persona-settings,.red-update-settings,.red-summary-card,.red-guide-status,.red-composer textarea,.red-log-row,.red-chat-intro) {
+#red_director_window.red-window :is(.red-persona-settings,.red-update-settings,.red-guide-status,.red-composer textarea,.red-log-row,.red-chat-intro) {
     background:var(--veil);border:1px solid var(--hair);border-radius:6px;
 }
 #red_director_window.red-window #random_event_director_panel :is(.text_pole,select,textarea,input:not([type="checkbox"])) {background:rgb(var(--red-sky) / .64); border-color:var(--hair);color:inherit;}

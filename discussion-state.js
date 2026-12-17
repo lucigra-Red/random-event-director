@@ -17,6 +17,7 @@ export function discussionState(state, defaultPersona) {
             .map(e => ({ id: bounded(e.id, 100), title: text(e.title), content: text(e.content), type: bounded(e.type, 40),
                 weight: Math.min(100, Math.max(1, Math.round(Number(e.weight) || 10))),
                 ...sceneFields(e), castNote: bounded(e.castNote, 240), status: 'available' })) } : null;
-    state.discussion = { persona: normalizePersona(raw.persona, defaultPersona), messages, proposal, guide, lastUsed: text(raw.lastUsed), error: bounded(raw.error, 300) };
+    state.discussion = { persona: normalizePersona(raw.persona, defaultPersona), messages, proposal, guide, lastUsed: text(raw.lastUsed), error: bounded(raw.error, 300),
+        retryMessageId: messages.at(-1)?.role === 'user' && messages.at(-1).id === raw.retryMessageId ? raw.retryMessageId : null };
     checked.add(state.discussion); return state.discussion;
 }

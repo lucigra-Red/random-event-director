@@ -30,14 +30,24 @@ export class Discussion {
         disc.error = ''; d.save(ctx, s);
         if (disc.guide) void this.prepareGuide({ manual: false });
     }
-    async send(text) {
+    canRetry(disc) {
+        const last = disc?.messages.at(-1);
+        return !this.chatTask && !!disc?.retryMessageId && last?.role === 'user' && last.id === disc.retryMessageId;
+    }
+    async send(text, { retry = false } = {}) {
         const d = this.director, ctx = d.context(), s = d.state(ctx);
         if (!s) throw new Error('请先打开角色聊天');
         if (this.chatTask) throw new Error('请等待回复，或先停止当前讨论请求');
         requireHeader(s.headerPreset);
-        text = String(text).trim(); if (!text || text.length > 4000) throw new Error('请输入 1～4000 字的讨论内容');
-        const disc = discussionState(s); disc.proposal = null; disc.error = '';
-        disc.messages.push({ id: d.makeId(), role: 'user', content: text }); disc.messages = disc.messages.slice(-40);
+        const disc = discussionState(s);
+        if (retry) {
+            if (!this.canRetry(disc)) return false;
+        } else {
+            text = String(text).trim(); if (!text || text.length > 4000) throw new Error('请输入 1～4000 字的讨论内容');
+            disc.messages.push({ id: d.makeId(), role: 'user', content: text }); disc.messages = disc.messages.slice(-40);
+        }
+        const messageId = disc.messages.at(-1).id;
+        disc.proposal = null; disc.error = ''; disc.retryMessageId = null;
         const task = { controller: new AbortController(), owner: s.owner, revision: this.revision, persona: disc.persona };
         this.chatTask = task; d.save(ctx, s);
         try {
@@ -59,6 +69,7 @@ export class Discussion {
             disc.proposal = row.summary ? { id: d.makeId(), summary: row.summary } : null; d.save(ctx, s); return true;
         } catch (e) {
             if (this.current(ctx, task.owner, task.revision) && this.chatTask === task) {
+                disc.retryMessageId = messageId;
                 disc.error = e?.reason === 'cancelled' && task.controller.signal.aborted
                     ? '请求已停止，可以继续讨论。' : String(e.message || e).slice(0, 300);
                 d.save(ctx, s);
@@ -124,7 +135,7 @@ export class Discussion {
     clearHistory() {
         if (this.chatTask) throw new Error('请先停止讨论请求');
         const d = this.director, ctx = d.context(), s = d.state(ctx); if (!s) return;
-        const disc = discussionState(s); disc.messages = []; disc.proposal = null; disc.error = ''; d.save(ctx, s);
+        const disc = discussionState(s); disc.messages = []; disc.proposal = null; disc.error = ''; disc.retryMessageId = null; d.save(ctx, s);
     }
     async prepareGuide({ manual = true, draw = false } = {}) {
         const d = this.director, ctx = d.context(), s = d.state(ctx), disc = s && discussionState(s);

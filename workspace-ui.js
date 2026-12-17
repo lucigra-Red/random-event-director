@@ -33,7 +33,7 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
       <div class="red-chat-view" data-page="chat"><div class="red-persona-chatbar"><small data-window-role="persona-hint"></small><label>聊天人设 <select data-window-role="persona" aria-label="小窗聊天人设"></select></label></div><div class="red-guide-status" data-window-role="guide-status"></div>
         <div class="red-transcript" data-window-role="messages" role="log" aria-label="导演讨论记录" aria-live="polite"></div>
         <div class="red-proposal" data-window-role="proposal" hidden><div class="red-summary-card"><strong><span aria-hidden="true">✧</span> 本次方向总结</strong><p data-window-role="summary"></p></div><div class="red-window-actions"><button type="button" data-window="accept">应用到下一次事件</button><button type="button" data-window="reject">不应用</button></div><small>也可以直接继续讨论，上一份未确认总结会自动作废。</small></div>
-        <p class="red-window-notice" data-window-role="notice" role="status"></p>
+        <div class="red-discussion-notice"><p class="red-window-notice" data-window-role="notice" role="status"></p><button type="button" data-window="retry-chat" aria-label="重试回复" title="重试回复" hidden><span aria-hidden="true">↻</span></button></div>
         <div class="red-composer"><textarea rows="2" maxlength="4000" aria-label="导演讨论输入" placeholder="说说你想要的方向…\nEnter 发送，Shift+Enter 换行"></textarea><button type="button" data-window="send" aria-label="发送导演讨论">发送</button><button type="button" data-window="stop" hidden>停止</button></div>
         <footer class="red-chat-footer"><button type="button" data-window="clear">清空讨论记录</button><small>仅当前聊天 · 确认后只影响一次事件</small></footer>
       </div><div class="red-events-view" data-page="events" hidden>
@@ -473,6 +473,7 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         button('accept').disabled = director.busy;
         const running = Boolean(director.discussion?.chatTask);
         button('send').disabled = !state || running; button('send').hidden = running; button('stop').hidden = !running;
+        button('retry-chat').hidden = !director.discussion?.canRetry(disc);
         button('clear').disabled = !state || running; input.disabled = !state;
         get('notice').textContent = notice || disc?.error || '';
         const pending = state?.pendingEvent?.event;
@@ -730,6 +731,10 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
                 for (const item of window.querySelectorAll('[data-size]')) item.setAttribute('aria-pressed', String(!maximized && item.dataset.size === window.dataset.size));
             }
             else if (action === 'send') { void send(); return; }
+            else if (action === 'retry-chat') {
+                if (missingPreset()) { open('settings'); return; }
+                void director.discussion.send('', { retry: true }).catch(e => { notice = e.message; refresh(); });
+            }
             else if (action === 'stop') director.discussion.stop();
             else if (action === 'accept') director.discussion.accept(proposal?.id);
             else if (action === 'reject') director.discussion.reject(proposal?.id);

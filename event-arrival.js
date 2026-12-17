@@ -115,7 +115,7 @@ function draw(el,k,time,title,still){
    c.restore()
   }
   lettering('黄昏剧情',ty,12.5,3.4,blend([255,213,149],[231,153,130]),open*.96);
-  lettering(title,tx,26,3.3,'#fff0d9',textIn);
+  lettering(title,tx,29,3.3,'#fff0d9',textIn);
   const tip=span*open*(2*u-1);
   line(-span*open,bar,span*open,bar,edge,.87,.24);
   line(-span*open,bar,tip,bar,edge,1,.84);
@@ -183,7 +183,7 @@ function draw(el,k,time,title,still){
    c.fillRect(x+step/2-1,-1,2,2)
   }
   c.restore();
-  lettering(title,tx,26,4,'#f5e3d9',textIn);
+  lettering(title,tx,29,4,'#f5e3d9',textIn);
  }else if(k===0){
   const x=0,y=cy;
   aura(x,y,29,24,glow,.48);c.save();c.translate(x,y);c.rotate(-.48-(1-open)*.38);
@@ -272,7 +272,7 @@ function draw(el,k,time,title,still){
    }
    lettering(s.tag,ty,13,3.4,accent,open)
  }
- if(!danger)lettering(title,tx,[20,24,27,25][k],2.6+(1-textIn)*(major?6:2),light,textIn);
+ if(!danger)lettering(title,tx,[22,27,30,28][k],2.6+(1-textIn)*(major?6:2),light,textIn);
  // Hairline countdown under the title, from right to left.
  const h=span*open,tip=h*(2*u-1);
  line(-h,bar,h,bar,accent,.88,.22);line(-h,bar,tip,bar,accent,1,.86);
