@@ -1,4 +1,5 @@
 import { GenerationError } from './generation-errors.js';
+import { CONNECTION_KEY } from './connections.js';
 import { presetEntries } from './preset-filter.js';
 import { adaptedEntries, presetCopy, replaceCopy } from './preset-adaptation.js';
 
@@ -147,9 +148,30 @@ export function headerFromNative(raw, name = '导入的头部预设', characterI
     const generation = normalizeGeneration({ ...raw, max_tokens: raw.max_tokens ?? raw.openai_max_tokens });
     return normalizeHeader({ name, messages, generation });
 }
+// Render only known text macros. Never send the local preset through host macro handlers.
+function localHeader(content, ctx) {
+    return content.replace(/\{\{\s*\/\/[\s\S]*?\}\}/g, '')
+        .replace(/(?:\r?\n)*\{\{\s*trim\s*\}\}(?:\r?\n)*/gi, '')
+        .replace(/\{\{\s*(user|char|lastUserMessage|lastCharMessage|lastMessage)\s*\}\}/gi, (_, token) => {
+            const key = token.toLowerCase();
+            if (key === 'user') return ctx.name1 || '';
+            if (key === 'char') return ctx.name2 || '';
+            const chat = ctx.chat || [];
+            for (let i = chat.length - 1; i >= 0; i--) {
+                const m = chat[i];
+                if (!m || m.is_system || typeof m.mes !== 'string') continue;
+                if (key === 'lastmessage' || !!m.is_user === (key === 'lastusermessage')) return m.mes;
+            }
+            return '';
+        });
+}
 export function headerMessages(raw, ctx) {
     const name = requireHeader(raw);
     const messages = adaptedEntries(ctx, name, headerEntries(name, ctx));
+    if (ctx.extensionSettings?.[CONNECTION_KEY]?.isolatedEnvironment === true) {
+        return messages.map(({ role, content }) => ({ role, content: localHeader(content, ctx) }))
+            .filter(m => m.content.trim());
+    }
     return messages.map(({ role, content }) => ({ role, content: ctx.substituteParams ? ctx.substituteParams(content)
         : content.replace(/\{\{\s*(char|user)\s*\}\}/g, (_, token) => String(token === 'char' ? ctx.name2 || '' : ctx.name1 || '')) }));
 }

@@ -58,7 +58,8 @@ export function install(host = globalThis.SillyTavern, doc = globalThis.document
     const director = new Director({ context, request: (ctx, messages, settings, signal, onProgress) => {
         const config = connection.read();
         requestTrace?.markSecondary(signal);
-        director.trace('副 AI 连接', 'info', '使用当前副 AI 连接发送请求；请求内容和凭据不写入日志。', { connectionMode: config.mode }, undefined, '');
+        director.trace('副 AI 连接', 'info', config.isolatedEnvironment ? '通过初月独立环境发送副 AI 请求。'
+            : '使用当前副 AI 连接发送请求；请求内容和凭据不写入日志。', { connectionMode: config.mode }, undefined, '');
         return requestPool(ctx, messages, settings, signal, config, onProgress);
     }, presets, headers, connection, diagnostics,
         inject: text => {

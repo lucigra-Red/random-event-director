@@ -727,7 +727,7 @@ export class Director {
         if (this.busy) throw new Error('请等待主生成结束后再保存副 AI 配置');
         if (!this.connection) throw new Error('副 AI 连接配置不可用');
         const old = this.connection.read(), next = this.connection.save(raw);
-        if (Object.keys(next).some(k => k !== 'nonStreaming' && next[k] !== old[k])) {
+        if (Object.keys(next).some(k => !['nonStreaming', 'isolatedEnvironment'].includes(k) && next[k] !== old[k])) {
             this.cancelFill(); const ctx = this.context(), s = this.state(ctx);
             if (s) { this.invalidatePool(s); s.error = ''; this.save(ctx, s); if (s.enabled && (!this.requireSetup || this.requireSetup(ctx))) void this.refill(); }
             this.discussion?.settingsChanged();

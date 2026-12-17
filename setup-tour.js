@@ -55,7 +55,7 @@ export function setupTour(settings, director, context, startButton, navigate) {
         if (key === 'api') {
             const saved = director.connection?.read();
             next.disabled = !configured() || ['endpoint','model','apiKey'].some(k =>
-                settings.querySelector('[data-connection="' + k + '"]').value.trim() !== saved[k]) || ['nonStreaming','excludeSampling'].some(k =>
+                settings.querySelector('[data-connection="' + k + '"]').value.trim() !== saved[k]) || ['nonStreaming','excludeSampling','isolatedEnvironment'].some(k =>
                 settings.querySelector('[data-connection="' + k + '"]').checked !== !!saved[k]);
         }
         if (key === 'plays') {

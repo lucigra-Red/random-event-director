@@ -14,6 +14,8 @@ export function mountConnectionUI(host, director, doc) {
         <p class="red-help">支持 OpenAI 兼容接口。配置保存到酒馆扩展设置，密钥不随导演或头部预设导出。</p>
       </div><label class="checkbox_label"><input type="checkbox" data-connection="nonStreaming">使用非流式请求</label>
       <p class="red-help">默认流式接收并显示进度。接口不支持流式时可勾选，保存后生效。</p>
+      <label class="checkbox_label"><input type="checkbox" data-connection="isolatedEnvironment">启用初月独立环境（测试）</label>
+      <p class="red-help">反复出现 JSON 格式错误时可尝试。保存后，初月仅解析酒馆预设中的常用宏，通过独立通道向酒馆后台发送副 AI 请求，减少页面脚本干扰。主聊天不受影响。</p>
       <label class="checkbox_label"><input type="checkbox" data-connection="excludeSampling">排除温度与采样参数（兼容模式）</label>
       <p class="red-help">勾选后，副 AI 的事件生成和小窗讨论不发送 presence_penalty、frequency_penalty、top_p、top_k、temperature 及 reasoning_effort（推理强度），使用接口默认值。点击保存后生效。</p>
       <button type="button" class="menu_button" data-connection-action="save">保存副 AI 配置</button>
@@ -22,13 +24,17 @@ export function mountConnectionUI(host, director, doc) {
     const modelList = root.querySelector('[data-connection-role="models"]'), modelButton = root.querySelector('[data-connection-action="models"]');
     const notice = root.querySelector('[data-connection-role="notice"]');
     let fingerprint = '', disposed = false, modelRequest = null, modelSource = '';
-    const source = () => JSON.stringify(['endpoint', 'apiKey'].map(key => field(key).value));
+    const source = () => JSON.stringify([field('endpoint').value, field('apiKey').value, field('isolatedEnvironment').checked]);
     function invalidateModels() {
         modelRequest?.abort(); modelRequest = null; modelSource = '';
         modelList.replaceChildren(new Option('先拉取模型，或在上方手动填写', ''));
         modelButton.textContent = '拉取模型';
     }
-    const draft = () => connectionConfig({endpoint:field('endpoint').value, model:field('model').value, apiKey:field('apiKey').value, excludeSampling:field('excludeSampling').checked, nonStreaming:field('nonStreaming').checked});
+    const draft = () => connectionConfig({
+        endpoint: field('endpoint').value, model: field('model').value, apiKey: field('apiKey').value,
+        excludeSampling: field('excludeSampling').checked, nonStreaming: field('nonStreaming').checked,
+        isolatedEnvironment: field('isolatedEnvironment').checked,
+    });
     const guide = root.querySelector('[data-connection-role="guide"]');
     function guideUser() {
         const missing = missingConnectionField(draft());
@@ -45,6 +51,7 @@ export function mountConnectionUI(host, director, doc) {
             for (const key of ['endpoint', 'apiKey', 'model']) field(key).value = config[key];
             field('excludeSampling').checked = config.excludeSampling === true;
             field('nonStreaming').checked = !!config.nonStreaming;
+            field('isolatedEnvironment').checked = !!config.isolatedEnvironment;
             if (source() !== previous) invalidateModels();
             fingerprint = serial;
         }
@@ -69,7 +76,7 @@ export function mountConnectionUI(host, director, doc) {
         const controller = new AbortController(), captured = source();
         modelRequest = controller; modelButton.textContent = '正在拉取…'; notice.textContent = '正在拉取模型列表…'; refresh();
         try {
-            const models = await requestModels(director.context(), Object.fromEntries(['endpoint', 'apiKey'].map(key => [key, field(key).value])), controller.signal);
+            const models = await requestModels(director.context(), draft(), controller.signal);
             if (disposed || controller.signal.aborted || source() !== captured) return;
             modelSource = captured;
             modelList.replaceChildren(new Option('请选择模型', ''), ...models.map(id => new Option(id, id)));
@@ -82,7 +89,7 @@ export function mountConnectionUI(host, director, doc) {
         }
     }
     const input = event => {
-        if (['endpoint', 'apiKey'].includes(event.target.dataset.connection)) {
+        if (['endpoint', 'apiKey', 'isolatedEnvironment'].includes(event.target.dataset.connection)) {
             invalidateModels(); notice.textContent = ''; refresh();
         } else if (event.target.dataset.connection === 'model') {
             modelList.value = field('model').value; guideUser();

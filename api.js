@@ -44,7 +44,37 @@ function omitSampling(payload, enabled) {
     return result;
 }
 
-export async function requestModels(ctx, connection, signal, fetchImpl = globalThis.fetch) {
+// Each request owns its worker. Terminating it also stops the fetch and stream reader.
+function isolatedRequest(ctx, action, payload, signal, onProgress) {
+    signal.throwIfAborted();
+    return new Promise((resolve, reject) => {
+        let worker;
+        const finish = (error, result) => {
+            signal.removeEventListener('abort', abort);
+            worker?.terminate();
+            if (error) reject(error);
+            else resolve(result);
+        };
+        const abort = () => finish(signal.reason);
+        const unavailable = () => finish(new GenerationError('unsupported-host',
+            '初月独立环境不可用，请关闭「启用初月独立环境」并保存后重试'));
+        try {
+            worker = new Worker(new URL('./isolated-worker.js', import.meta.url));
+            worker.onerror = worker.onmessageerror = unavailable;
+            worker.onmessage = ({ data }) => {
+                if (data.progress != null) return onProgress?.(data.progress);
+                const error = data.error;
+                if (error) finish(Object.assign(error.name === 'SyntaxError' ? new SyntaxError() : new Error(), error));
+                else finish(null, data.result);
+            };
+            signal.addEventListener('abort', abort, { once: true });
+            const headers = Array.from(new Headers(ctx.getRequestHeaders()));
+            worker.postMessage({ action, headers, payload });
+        } catch { unavailable(); }
+    });
+}
+
+export async function requestModels(ctx, connection, signal, fetchImpl) {
     const own = connectionConfig(connection);
     const endpoint = apiBase(own.endpoint);
     if (/\r|\n/.test(own.apiKey)) throw new Error('API 密钥不能包含换行');
@@ -55,14 +85,19 @@ export async function requestModels(ctx, connection, signal, fetchImpl = globalT
     let timedOut = false;
     const timer = setTimeout(() => { timedOut = true; controller.abort(); }, 30000);
     try {
-        const response = await fetchImpl('/api/backends/chat-completions/status', {
-            method: 'POST', headers: ctx.getRequestHeaders(), signal: controller.signal,
-            body: JSON.stringify({ chat_completion_source: 'custom', custom_url: endpoint,
-                custom_include_headers: JSON.stringify({ Authorization: own.apiKey ? `Bearer ${own.apiKey}` : '' }) }),
-        });
-        controller.signal.throwIfAborted();
-        if (!response.ok) throw new Error();
-        const data = await response.json();
+        const payload = { chat_completion_source: 'custom', custom_url: endpoint,
+            custom_include_headers: JSON.stringify({ Authorization: own.apiKey ? `Bearer ${own.apiKey}` : '' }) };
+        let data;
+        if (own.isolatedEnvironment) {
+            data = await isolatedRequest(ctx, 'status', payload, controller.signal);
+        } else {
+            const response = await (fetchImpl ?? globalThis.fetch)('/api/backends/chat-completions/status', {
+                method: 'POST', headers: ctx.getRequestHeaders(), signal: controller.signal, body: JSON.stringify(payload),
+            });
+            controller.signal.throwIfAborted();
+            if (!response.ok) throw new Error();
+            data = await response.json();
+        }
         controller.signal.throwIfAborted();
         if (data?.error || !Array.isArray(data?.data)) throw new Error();
         const models = [...new Set(data.data.map(model => model?.id).filter(id =>
@@ -72,6 +107,7 @@ export async function requestModels(ctx, connection, signal, fetchImpl = globalT
     } catch (e) {
         signal?.throwIfAborted();
         if (timedOut) throw new Error('拉取模型超时，请稍后重试；也可以手动填写模型 ID。');
+        if (e instanceof GenerationError) throw e;
         if (e.message === 'empty') throw new Error('接口未返回可用模型，请手动填写模型 ID。');
         throw new Error('拉取模型失败，请检查副 API 地址和密钥；接口需支持模型列表，也可以手动填写模型 ID。');
     } finally {
@@ -81,18 +117,13 @@ export async function requestModels(ctx, connection, signal, fetchImpl = globalT
 
 export async function requestPool(ctx, messages, settings, signal, connection = {}, onProgress = () => {}) {
     const own = connectionConfig(connection);
-    const send = (service, payload) => {
-        const outbound = omitSampling(payload, own.excludeSampling);
-        markSecondaryPayload(outbound);
-        return service.sendRequest(outbound, true, signal);
-    };
     // Headers supply text through the caller's messages, never generation parameters.
     // Validate a selected native reference, but do not pass it to the host request converter.
     try { validateConnection(own); }
     catch (error) { throw new GenerationError('connection-config', '副 AI 连接配置有误', { detail: error.message }); }
     requireHeader(settings.headerPreset);
-    const service = ctx.ChatCompletionService;
-    if (!service?.sendRequest) throw new GenerationError('unsupported-host', '此酒馆版本缺少独立请求服务，请更新 SillyTavern');
+    const service = own.isolatedEnvironment ? null : ctx.ChatCompletionService;
+    if (!own.isolatedEnvironment && !service?.sendRequest) throw new GenerationError('unsupported-host', '此酒馆版本缺少独立请求服务，请更新 SillyTavern');
     const endpoint = apiBase(own.endpoint);
     // Start with a fresh payload. Never inherit another connection's credentials, URL, body or headers.
     const payload = { chat_completion_source: 'custom', custom_url: endpoint,
@@ -100,7 +131,11 @@ export async function requestPool(ctx, messages, settings, signal, connection = 
         custom_prompt_post_processing: '', model: own.model, messages, stream: !own.nonStreaming, n: 1, temperature: 0.8 };
     signal.throwIfAborted();
     try {
-        let result = await send(service, payload);
+        const outbound = omitSampling(payload, own.excludeSampling);
+        markSecondaryPayload(outbound);
+        let result = own.isolatedEnvironment
+            ? await isolatedRequest(ctx, 'generate', outbound, signal, onProgress)
+            : await service.sendRequest(outbound, true, signal);
         // Both hosts expose a stream factory yielding cumulative text, not deltas.
         if (typeof result === 'function') result = result();
         if (result?.[Symbol.asyncIterator]) {
@@ -128,6 +163,7 @@ export async function requestPool(ctx, messages, settings, signal, connection = 
             : ['text', 'output_text'].includes(part?.type) ? part.text : '').join('');
     }
     catch (e) {
+        if (e instanceof GenerationError) throw e;
         const message = String(e?.message || (typeof e === 'string' ? e : ''));
         const status = [e?.status, e?.statusCode, e?.response?.status,
             message.match(/\b(?:HTTP(?: status)?|upstream status|Got response status|error code|status code)\s*:?\s*([45]\d\d)\b/i)?.[1],
