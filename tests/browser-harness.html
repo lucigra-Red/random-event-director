@@ -4,42 +4,98 @@
 <style>body{background:#20232a;color:#eee;font:16px system-ui;max-width:720px;margin:30px auto;padding:16px}input,textarea,button{font:inherit;color:inherit;background:#333;border:1px solid #777;border-radius:5px;padding:6px}button{cursor:pointer}.text_pole{box-sizing:border-box;width:100%}details{margin:8px 0}pre{white-space:pre-wrap}#trace{color:#94dda6}#native button{margin:5px}</style>
 <h2>随机事件导演 · 本地 UI 验证</h2><p>这是模拟酒馆的测试页，副 AI 使用固定测试数据，不连接真实模型。</p>
 <div id="extensions_settings2"></div>
-<div id="native"><button id="generate">模拟正常生成</button><button id="regen">模拟重生成</button><button id="switch">切换聊天</button><button id="refresh">模拟刷新恢复</button></div>
+<div id="extensionsMenu"></div>
+<div id="native"><button id="generate">模拟正常生成</button><button id="lost">模拟请求丢失注入</button><button id="regen">模拟重生成</button><button id="switch">切换聊天</button><button id="home">回到首页</button><button id="refresh">模拟刷新恢复</button></div>
+<label><input type="checkbox" id="fail-ai">模拟副 AI 失败（HTTP 503）</label>
 <pre id="trace"></pre>
 <details><summary>模拟请求记录</summary><pre id="prompt-trace"></pre></details>
 <script type="module">
 import { Director, KEY } from '../engine.js';
 import { mountUI } from '../ui.js';
 import { PresetLibrary } from '../presets.js';
+import { HeaderLibrary } from '../headers.js';
+import { ConnectionSettings } from '../connections.js';
+import { requestPool } from '../api.js';
+import { Discussion } from '../discussion.js';
+import { Diagnostics, inspectPrompt } from '../diagnostics.js';
+import { UPDATE_SETTINGS_KEY, CURRENT_VERSION } from '../updates.js';
 let batch = 0, calls = 0, injected = '', lastPrompt = '', id = 0;
 const extensionSettings = {};
+const updateFixture = new URLSearchParams(location.search).get('updates');
+extensionSettings[UPDATE_SETTINGS_KEY] = { autoCheck: Boolean(updateFixture) };
+if (updateFixture) {
+    const originalFetch = globalThis.fetch.bind(globalThis);
+    globalThis.fetch = (url, options) => /manifest\.json$/.test(String(url))
+        ? updateFixture === 'fail' ? Promise.reject(new Error('模拟网络不可用'))
+            : Promise.resolve(new Response(JSON.stringify({ version: updateFixture === 'current' ? CURRENT_VERSION : CURRENT_VERSION.replace(/\d+$/, patch => String(Number(patch) + 1)) })))
+        : originalFetch(url, options);
+}
+const nativePreset = { temperature: 0.45, top_p: 0.9, openai_max_tokens: 2500,
+    prompts: [{ identifier: 'intro', role: 'system', content: '旅馆前置规则：保持 {{char}} 的日常氛围。' },
+        { identifier: 'off', role: 'system', content: '不应出现的关闭段落' }, { identifier: 'history', marker: true }],
+    prompt_order: [{ character_id: 100001, order: [{ identifier: 'intro', enabled: true }, { identifier: 'off', enabled: false }, { identifier: 'history', enabled: true }] }] };
+const nativePresets = { '旅馆头部示例': nativePreset, '探索头部示例': { temperature: .65, top_p_openai: .8, openai_max_tokens: 4096,
+    prompts: [{ role: 'system', content: '探索预设第一段：保持 {{char}} 的世界观。' }, { role: 'user', content: '探索预设第二段：让线索自然出现。' }] } };
+const service = { presetToGeneratePayload: async (_p, _o, payload) => payload, sendRequest: async payload => {
+    calls++; batch++;
+    report('副 AI 请求已开始');
+    if (document.querySelector('#fail-ai').checked) throw new Error('副 AI 服务暂不可用（HTTP 503），请稍后重试');
+    document.querySelector('#prompt-trace').textContent = `副 AI 提示词：\n${payload.messages.map(m=>`${m.role}: ${m.content}`).join('\n')}\n模型：${payload.model || '当前模型'}\n温度：${payload.temperature}\n最大输出：${payload.max_tokens}`;
+    if (payload.messages.some(m => m.content.includes('只输出 JSON：{"reply"'))) return { content: JSON.stringify({ reply: '可以让旅馆出现一个轻松的小插曲，比如陌生旅客带来一条消息。保持日常氛围，让你自由决定是否搭话。你也可以继续告诉我想法。', summary: '下一次事件偏向旅馆日常：陌生旅客带来消息，避免强制冲突，保留玩家自主选择。' }) };
+    return { content: JSON.stringify({ events: Array.from({ length: 6 }, (_, i) => ({ title: `旅馆小事 ${batch}-${i + 1}`,
+        content: i === 0 ? `门外响起三声敲门声（批次 ${batch}）。` : `走廊传来轻轻的脚步声 ${batch}-${i}。`, weight: 10 })) }) };
+} };
 const chats = ['A', 'B'].map(chatId => ({ characterId: 0, characters: [{ avatar: 'hotel.png' }], chatId, extensionSettings,
-    getPresetManager: () => ({ getPresetList: () => ({ preset_names: { '副 AI 参数示例': 0 } }) }),
+    name1: '玩家', name2: '旅馆老板', mainApi: 'openai', ChatCompletionService: service,
+    getRequestHeaders: () => ({ 'Content-Type': 'application/json' }),
+    getPresetManager: () => ({ getPresetList: () => ({ preset_names: Object.fromEntries(Object.keys(nativePresets).map((name, index) => [name, index])) }), getCompletionPresetByName: name => structuredClone(nativePresets[name]) }),
     chatMetadata: {}, chat: [{ is_user: true, mes: '我们在旅馆房间休息。' }] }));
-let selected = 0, ctx = chats[0], ui;
+const home = { ...chats[0], characterId: null, chatId: null, chatMetadata: {}, chat: [] };
+let selected = new URLSearchParams(location.search).has('home') ? -1 : 0, ctx = selected < 0 ? home : chats[0], ui;
 const trace = document.querySelector('#trace');
 const presets = new PresetLibrary({ storage: () => extensionSettings, makeId: () => `preset-${++id}` });
-const d = new Director({ context: () => ctx, presets, request: async (_ctx, prompts, settings) => {
-    calls++; batch++;
-    document.querySelector('#prompt-trace').textContent = `副 AI 提示词：\n${prompts[0].content}\n参数预设：${settings.directorPreset?.completionPresetName || '默认'}`;
-    return JSON.stringify({ events: Array.from({ length: 6 }, (_, i) => ({ title: `旅馆小事 ${batch}-${i + 1}`,
-        content: i === 0 ? `门外响起三声敲门声（批次 ${batch}）。` : `走廊传来轻轻的脚步声 ${batch}-${i}。`, weight: 10 })) });
-}, makeId: () => `test-${++id}`, rng: () => 0,
-inject: text => { injected = text; }, persist: () => {}, changed: () => ui?.refresh() });
+const headers = new HeaderLibrary({ storage: () => extensionSettings, makeId: () => `header-${++id}` });
+const connection = new ConnectionSettings({ storage: () => extensionSettings });
+const diagnostics = new Diagnostics(() => ctx);
+const d = new Director({ context: () => ctx, presets, headers, connection, diagnostics,
+request: (_ctx, prompts, settings, signal) => requestPool(_ctx, prompts, settings, signal, connection.read()),
+makeId: () => `test-${++id}`, rng: () => 0,
+inject: text => { const old = injected; injected = text;
+    if (text || old) d.trace(text ? '写入扩展提示词' : '清除扩展提示词', 'success', text ? '模拟宿主已读回本轮注入，继续检查请求组装。' : '模拟宿主已清除临时注入。', { characters: text.length });
+}, persist: () => {}, changed: () => ui?.refresh() });
+new Discussion(d);
+d.readMainPrompt = async (_ctx, state) => {
+    const { mainPromptText } = await import('../main-prompt.js');
+    return mainPromptText({ messages: [{ role: 'system', content: '测试世界书：旅馆位于港口。测试记忆：角色发现了一封信。' },
+        ..._ctx.chat.map(m => ({ role: m.is_user ? 'user' : 'assistant', content: m.mes }))] }, state);
+};
+if (new URLSearchParams(location.search).has('major')) {
+    Object.assign(d.state(), { enabled: true, triggerProbability: 0, poolGenerated: true, poolRefreshTurns: 10,
+        eventPool: [{ id: 'fixture-major', title: '秘密身份暴露', content: '有人识破了角色的秘密身份，消息开始在旅馆中传播。', severity: 'major', weight: 10, status: 'available' },
+            { id: 'fixture-ordinary', title: '旅馆小插曲', content: '朋友送来一盘点心。', weight: 10, status: 'available' }] });
+}
 ui = mountUI(d, () => ctx); document.querySelector('#random_event_director_panel').open = true;
 function report(message) { trace.textContent = `${message}\n聊天 ${ctx.chatId} · 副 AI 调用 ${calls} 次 · 聊天消息 ${ctx.chat.length} 条`; }
-document.querySelector('#generate').onclick = () => {
+function generate(lost = false) {
     ctx.chat.push({ is_user: true, mes: '我继续等待。' }); d.start('normal'); d.intercept('normal'); lastPrompt = injected;
     document.querySelector('#prompt-trace').textContent += `\n本轮隐藏注入：\n${injected}`;
+    if (injected) {
+        const check = inspectPrompt({ prompt: lost ? '只有普通剧情上下文' : injected }, injected, d.state().pendingEvent?.event.content);
+        d.diagnosticRun.observed = true;
+        d.trace('主请求组装检测', check.found ? 'success' : 'error', check.found ? '模拟组装请求中检测到完整事件注入。' : '模拟故障：已调用注入接口，但主请求中没有检测到事件。', { expectedCharacters: injected.length, scannedCharacters: check.scannedCharacters, eventFound: check.eventFound });
+    }
     ctx.chat.push({ is_user: false, mes: injected ? '门外忽然响起三声敲门声。' : '房间里很安静。', gen_finished: 'done' });
     d.receive(ctx.chat.length - 1, 'normal'); d.end(); ui.refresh(); report(`正常生成成功 · ${lastPrompt ? '收到隐藏事件' : '无事件'}`);
-};
+}
+document.querySelector('#generate').onclick = () => generate();
+document.querySelector('#lost').onclick = () => generate(true);
 document.querySelector('#regen').onclick = () => {
     d.start('regenerate'); if (!ctx.chat.at(-1)?.is_user) ctx.chat.pop(); d.invalidate('delete', ctx.chat.length); d.intercept('regenerate');
     const same = lastPrompt === injected;
     ctx.chat.push({ is_user: false, mes: '重生成的正文。', gen_finished: 'done' }); d.receive(ctx.chat.length - 1, 'regenerate'); d.end(); ui.refresh(); report(`重生成 · 隐藏条件保持：${same}`);
 };
-document.querySelector('#switch').onclick = () => { selected = 1 - selected; ctx = chats[selected]; d.switchChat(); ui.refresh(); report('已切换聊天'); };
+document.querySelector('#switch').onclick = () => { selected = selected < 0 ? 0 : 1 - selected; ctx = chats[selected]; d.switchChat(); ui.refresh(); report('已切换聊天'); };
+document.querySelector('#home').onclick = () => { selected = -1; ctx = home; d.switchChat(); ui.refresh(); report('未打开角色卡'); };
 document.querySelector('#refresh').onclick = () => {
     const pendingId = d.state().pendingEvent?.event.id;
     ctx.chatMetadata = JSON.parse(JSON.stringify(ctx.chatMetadata)); ctx.chat = JSON.parse(JSON.stringify(ctx.chat));

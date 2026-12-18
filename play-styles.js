@@ -10,8 +10,8 @@ function play(key, directorPreset, contextMessages, targetCount, hint, overrides
 
 export const plays = [
     play('calm', DEFAULT_PRESET, 6, 10, '每回合 30% 概率', { triggerProbability: 30, expiryTurns: 5 }),
-    play('change', MEDIUM_PRESET, 8, 10, '每回合 50% 概率', { triggerProbability: 50, expiryTurns: 5 }),
-    play('plot', PLOT_PRESET, 12, 6, '确认起点，连续推进', { progressionMode: true }),
+    play('change', MEDIUM_PRESET, 6, 10, '每回合 50% 概率', { triggerProbability: 50, expiryTurns: 5 }),
+    play('plot', PLOT_PRESET, 6, 6, '确认起点，连续推进', { progressionMode: true }),
     play('dusk', STORY_PRESET, 16, 5, '世界书剧情自动接续', { storyMode: true, storyManual: false }),
 ];
 

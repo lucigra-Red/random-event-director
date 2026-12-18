@@ -108,9 +108,12 @@ export async function analyzePreset(director, ctx, state, entries, controller) {
     return checked(director, controller, () => {
         const raw = parseGenerationJSON(readGenerationText(result))?.exclude;
         const exclude = Array.isArray(raw) && raw.map(n => typeof n === 'string' && /^\d+$/.test(n.trim()) ? Number(n) : n);
-        if (!Array.isArray(exclude) || exclude.some(n => !Number.isInteger(n) || n < 1 || n > entries.length)) {
+        const valid = Array.isArray(exclude) && exclude.filter(n => Number.isInteger(n) && n >= 1 && n <= entries.length);
+        if (!valid || (exclude.length && !valid.length)) {
             throw new Error('AI 返回的条目编号无效，未更改原有适配结果。');
         }
-        return [...new Set(exclude.map(n => n - 1))].sort((a, b) => a - b);
+        const unique = [...new Set(valid)];
+        if (unique.length < exclude.length) director.trace?.('预设分析', 'info', '已忽略无效或重复的条目编号。', { ignored: exclude.length - unique.length }, state.owner);
+        return unique.map(n => n - 1).sort((a, b) => a - b);
     });
 }

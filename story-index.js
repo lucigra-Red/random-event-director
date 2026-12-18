@@ -82,9 +82,9 @@ export function indexMessages(job, ids, last) {
         while (tuple.at(-1) == null) tuple.pop();
         return tuple;
     });
-    const data = { directory: directory(job.entries), previous_columns:['i','c','k','n','a','p','t'], previous, ...(last ? { card: job.cardInfo, counts } : {}),
+    const data = { directory: directory(job.entries), previous_columns:['i','c','k','n','a','p','t'], previous, ...(last ? { card: job.cardInfo, counts, storyMode: job.storyMode, characterMode: job.characterMode } : {}),
         batch: ids.map(i => body(job.entries[i])) };
-    return [{ role:'system', content: instructions + (last ? '\n' + finalInstructions : '') },
+    return [{ role:'system', content: ids.length ? instructions + (last ? '\n' + finalInstructions : '') : finalInstructions + '\n本次仅补齐缺失的类型字段，无需输出 entries。' },
         { role:'user', content: JSON.stringify(data) }];
 }
 
@@ -105,11 +105,13 @@ export function nextBatch(job) {
     return ids;
 }
 
+const indexInteger = value => typeof value === 'string' && /^-?\d+$/.test(value.trim()) ? Number(value) : value;
+
 export function acceptBatch(job, ids, output, last) {
-    if (!Array.isArray(output?.entries)) throw invalid('剧情索引缺少 entries 数组');
+    if (ids.length && !Array.isArray(output?.entries)) throw invalid('剧情索引缺少 entries 数组');
     const expected = new Set(ids), found = new Map();
-    for (const row of output.entries) {
-        const i = row?.i, c = row?.c;
+    for (const row of ids.length ? output.entries : []) {
+        const i = indexInteger(row?.i), c = indexInteger(row?.c);
         if (!Number.isInteger(i) || !expected.has(i) || !Number.isInteger(c) || c < -1 || c > 6) continue;
         if (found.has(i)) { found.set(i, null); continue; }
         const source = job.entries[i];
@@ -119,7 +121,7 @@ export function acceptBatch(job, ids, output, last) {
         for (const key of ['n','p','q','x','e']) if (clean(row[key])) item[key] = clean(row[key]);
         if (c === 4) item.k = ['history','storyline','potential'].includes(row.k) ? row.k : 'potential';
         const aliases = unique(asList(row.a).map(clean).filter(Boolean));
-        const related = unique(asList(row.r).filter(id => Number.isInteger(id) && id !== i && job.entries[id]));
+        const related = unique(asList(row.r).map(indexInteger).filter(id => Number.isInteger(id) && id !== i && job.entries[id]));
         if (aliases.length) item.a = aliases;
         if (related.length) item.r = related;
         const dates = asList(row.t);
@@ -127,13 +129,12 @@ export function acceptBatch(job, ids, output, last) {
             && storyTime(dates[0]).timestamp <= storyTime(dates.at(-1),true).timestamp) item.t = dates;
     }
     const valid = [...found.values()].filter(Boolean);
-    if (!valid.length) throw invalid('本批没有可识别的条目编号与分类');
-    if (last) {
-        if (!Object.hasOwn(plotNames,output.storyMode) || !Object.hasOwn(castNames,output.characterMode))
-            throw invalid('最后一批缺少有效的剧情类型或角色类型，请重试本批。');
-        job.storyMode = output.storyMode; job.characterMode = output.characterMode;
-    }
+    if (ids.length && !valid.length) throw invalid('本批没有可识别的条目编号与分类');
     job.rows.push(...valid);
+    if (last) {
+        if (!job.storyMode && Object.hasOwn(plotNames, output?.storyMode)) job.storyMode = output.storyMode;
+        if (!job.characterMode && Object.hasOwn(castNames, output?.characterMode)) job.characterMode = output.characterMode;
+    }
 }
 
 export function missingIds(job) {
@@ -150,6 +151,7 @@ function material(row, source) {
 }
 export function finishIndex(job) {
     if (missingIds(job).length || job.rows.length !== job.entries.length) throw invalid('仍有未完成的条目，请继续读取。');
+    if (!job.storyMode || !job.characterMode) throw invalid('条目已保存，缺少剧情类型或角色类型。');
     const materials = job.rows.filter(row => row.c !== -1).map(row => material(row,job.entries[row.i]))
         .filter(e => e.content).sort((a,b) => a.i - b.i);
     if (!materials.length) {

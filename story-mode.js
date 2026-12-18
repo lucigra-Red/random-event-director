@@ -5,8 +5,8 @@ import { crisisRule } from './crises.js';
 import { pendingHeader } from './headers.js';
 import { reading, requestReading } from './story-text.js';
 import { indexed, startIndex, splitBatches, nextBatch, acceptBatch, missingIds, finishIndex, indexMessages, plotNames, castNames } from './story-index.js';
-import { parseStoryJSON, storyMaterials, storyMessage, storyPromptKey } from './story-worldbook.js';
-import { currentStoryTime } from './story-time.js';
+import { parseStoryJSON, storyMaterials, storyMessage, storyPromptKey, sameStoryWindow } from './story-worldbook.js';
+import { currentStoryTime, storyTime } from './story-time.js';
 import { linked, doupoMaterials, unlocked, progressKey } from './doupo.js';
 
 export class StoryMode {
@@ -27,13 +27,20 @@ export class StoryMode {
             d.trace('剧情索引', 'info', repair ? '正在补读遗漏或重复的条目' : '正在读取第 ' + (job.done + 1) + ' / ' + job.batches.length + ' 批',
                 { entries:ids.length, completed:job.rows.length, total:job.entries.length }, s.owner, '');
             d.changed();
-            const raw = await send(indexMessages(job, ids, last), last ? 'finalIndex' : 'index');
+            const raw = await send(indexMessages(job, ids, last), ids.length ? (last ? 'finalIndex' : 'index') : 'indexTypes');
             if (!current() || s.storyDraft !== job) return false;
+            const count = job.rows.length;
             checked(d,task.controller,()=>acceptBatch(job, ids, parseStoryJSON(raw), last));
+            if (last && (!job.storyMode || !job.characterMode)) {
+                d.trace('剧情索引', 'info', '已保留有效索引条目，继续读取时可补齐缺失的类型。', { saved: job.rows.length - count }, s.owner, '');
+            }
             if (!repair) job.done++;
             d.save(ctx, s);
             return true;
         };
+        if (job.done === job.batches.length && (!job.storyMode || !job.characterMode)) {
+            if (!await step([], true, true)) return false;
+        }
         while (job.done < job.batches.length) {
             const ids = nextBatch(job);
             if (!await step(ids, job.done === job.batches.length - 1)) return false;
@@ -68,7 +75,7 @@ export class StoryMode {
         d.save(ctx,s);
         return true;
     }
-    async materials(ctx, s, signal, suppliedPrompt = '', plan = null) {
+    async materials(ctx, s, signal, suppliedPrompt = '', plan = null, previewAttempted = false) {
         if (linked(ctx,s)) {
             const m = await doupoMaterials(ctx,s,signal);
             return {role:'user',content:JSON.stringify({斗破设定:m.setting,说明:'资料可能描述其他时期。结合本局正文，只使用当前成立的设定。'})};
@@ -81,7 +88,7 @@ export class StoryMode {
         const dated = storyMaterials(entries, time);
         const recent = (plan || reading(ctx, s)).recent.map(m => m.text).join('\n');
         let prompt = suppliedPrompt;
-        if (!dated.length && !prompt) {
+        if (!dated.length && !prompt && !previewAttempted) {
             try {
                 prompt = await this.d.previewMainPrompt(ctx, s, signal);
             } catch (error) {
@@ -99,9 +106,28 @@ export class StoryMode {
             : data.positioning_source + ':' + s.storyDate + ':' + storyPromptKey(prompt || recent);
         s.storyReferenceLabel = dated.length ? time.text : prompt ? '当前提示词剧情' : '近期正文与通用设定';
         this.d.trace('剧情资料读取', 'success', '本次定位依据：' + s.storyReferenceLabel,
-            { storyTime: s.storyDate || null, source: data.positioning_source, totalEntries: entries.length,
+            { storyTime: s.storyDate || null, storyTimeSource: time?.floor, source: data.positioning_source, totalEntries: entries.length,
                 selectedEntries: data.worldbook.length, characters: message.content.length }, s.owner, '');
         return message;
+    }
+    dedupeMaterials(message, reference, state) {
+        if (!reference) return message;
+        const data = JSON.parse(message.content);
+        if (!Array.isArray(data.worldbook)) return message;
+        const normalize = text => text.trim().replace(/\s+/g, ' ');
+        const context = normalize(reference);
+        let removed = 0;
+        for (const entry of data.worldbook) {
+            if (typeof entry.content !== 'string') continue;
+            const content = normalize(entry.content);
+            if (content.length < 24 || !context.includes(content)) continue;
+            removed += entry.content.length;
+            delete entry.content;
+        }
+        if (!removed) return message;
+        this.d.trace('世界书去重', 'info', '已保留索引条目的定位与限制，复用预览中已有的正文。',
+            { worldbookFilteredChars: removed }, state.owner, '');
+        return { ...message, content: JSON.stringify(data) };
     }
     prepare(options = {}) {
         const { manual = false, rebuild = false, reroll = false, draw = !manual || reroll } = options;
@@ -125,11 +151,14 @@ export class StoryMode {
             // Manual refresh replaces candidates only. Only a reroll replaces the active episode.
             if (!manual || (!replace && !reroll) || indexOnly) return false;
         }
-        if (!manual && (s.refillStopped || s.storyManual)) return false;
+        if (!manual && (d.refillBlocked(s, 'story') || s.storyManual)) return false;
         const shouldSelect = draw && (!s.storyEpisode || reroll);
         if ((s.storyPoolGuideId || null) !== (s.discussion.guide?.id || null)) replace = true;
         const time = currentStoryTime(ctx);
-        if (!collab && !replace && time && s.storyPoolReferenceKey === 'date:' + time.text && s.poolGenerated && s.eventPool.length && s.storyIndex) {
+        const poolTime = storyTime(s.storyPoolDate || s.storyPoolReferenceKey?.slice(5));
+        if (!collab && !replace && !rebuild && time && poolTime && s.storyPoolReferenceKey?.startsWith('date:') &&
+            s.poolGenerated && s.eventPool.length && indexed(s.storyIndex) && sameStoryWindow(s.storyIndex.materials, poolTime, time)) {
+            d.trace('剧情事件池复用', 'info', '适用剧情资料未变化，继续使用已有候选。', { count: s.eventPool.length }, s.owner, '');
             return !shouldSelect || this.select(ctx, s, reroll);
         }
 
@@ -156,8 +185,9 @@ export class StoryMode {
                 if (!replace && s.storyPoolReferenceKey === m.key && s.eventPool.length && (!shouldSelect || this.select(ctx,s,reroll))) return true;
                 const allowed = await unlocked(m, messages => send(messages,'unlock'), parse => checked(d,controller,parse));
                 const allowedIds = new Set(allowed.map(x => x.id));
-                const plan = reading(ctx, s, true);
-                const messages = poolPrompt(ctx,s,s.targetCount,s.useMainPromptContext ? await d.previewMainPrompt(ctx,s,controller.signal) : '', plan);
+                const reference = await d.sceneReference(ctx, s, controller.signal, true);
+                const {text, plan} = await d.directorScene(ctx, s, controller.signal, reference);
+                const messages = poolPrompt(ctx,s,s.targetCount,text,plan);
                 requestReading(messages, plan);
                 const sources = allowed.map(x => ({ ...x, 原著参考: m.plots.get(x.id)?.slice(0,2400) }));
                 if (s.discussion.guide?.summary) messages.push({role:'user',content:'结合已解锁前置，遵循本次讨论方向：' + s.discussion.guide.summary});
@@ -183,6 +213,7 @@ export class StoryMode {
             task.kind = 'story'; d.changed();
             const messages = await d.poolMessages(ctx, s, s.targetCount, controller.signal);
             if (!this.current(ctx, s, epoch, controller.signal)) return false;
+            const referenceTime = storyTime(s.storyDate);
             const referenceKey = s.storyReferenceKey, referenceLabel = s.storyReferenceLabel;
             checkReroll();
             if (!replace && s.poolGenerated && s.eventPool.length && s.storyPoolReferenceKey === referenceKey) {
@@ -196,10 +227,13 @@ export class StoryMode {
                 event.duration = s.storyTurns;
             }
             if (!this.current(ctx, s, epoch, controller.signal)) return false;
-            if ((currentStoryTime(ctx)?.text || '') !== (time?.text || '')) throw new GenerationError('context-changed', '准备期间正文日期已改变，请重新投掷');
+            const liveTime = currentStoryTime(ctx);
+            if (!sameStoryWindow(s.storyIndex.materials, referenceTime, liveTime)) throw new GenerationError('context-changed', '准备期间正文日期已改变，请重新投掷');
             checkReroll();
-            s.storyDate = time?.text || ''; s.storyPoolDate = s.storyDate; s.storyPoolReferenceKey = referenceKey;
-            s.storyReferenceKey = referenceKey; s.storyReferenceLabel = referenceLabel;
+            s.storyDate = liveTime?.text || ''; s.storyPoolDate = s.storyDate;
+            s.storyPoolReferenceKey = referenceKey.startsWith('date:') ? 'date:' + s.storyDate : referenceKey;
+            s.storyReferenceKey = s.storyPoolReferenceKey;
+            s.storyReferenceLabel = referenceKey.startsWith('date:') ? s.storyDate : referenceLabel;
             s.eventPool = events; s.poolGenerated = true;
             s.eventPoolGenerationTurn = ctx.chat.length; s.poolFocusId = `story:${referenceKey}`;
             s.refillStopped = false; s.generationFailure = null; s.error = '';
@@ -207,6 +241,7 @@ export class StoryMode {
             d.trace('剧情事件池就绪', 'success', '已根据' + referenceLabel + '生成剧情池。', { storyTime: s.storyDate || null, source: referenceLabel, count: events.length }, s.owner, '');
             return this.commitPool(ctx, s, shouldSelect, reroll);
         } catch (error) {
+            if (d.discardObsolete(error, controller.signal, task.kind, s.owner)) return false;
             if (!d.disposed && epoch === d.epoch && d.context().chatMetadata === ctx.chatMetadata && s.storyMode && (s.enabled || indexOnly)) {
                 d.generationFailed(ctx, s, error, task.kind, { reroll, draw });
                 d.fail(error);

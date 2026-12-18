@@ -39,6 +39,8 @@ const formatErrors = new Set(['invalid-json', 'invalid-response', 'invalid-event
 
 export function describeFailure(error, target, previous) {
     const reason = error instanceof GenerationError ? error.reason : error?.name === 'TimeoutError' ? 'timeout' : '';
+    if (error?.phase === 'refinement') return { reason, formatStreak: 0, title: '剧情精炼未成功',
+        advice: '可重试，或在设置中关闭剧情精炼后继续。', action: '重试' };
     const format = formatErrors.has(reason);
     const streak = format ? (previous?.target === target ? previous.formatStreak || 0 : 0) + 1 : 0;
     const index = target === 'story-index';

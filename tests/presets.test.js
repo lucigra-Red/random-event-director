@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Director, KEY, hiddenPrompt, poolPrompt } from '../engine.js';
-import { PresetLibrary, DEFAULT_PRESET, LIBRARY_KEY, normalizePreset, renderTemplate } from '../presets.js';
+import { PresetLibrary, DEFAULT_PRESET, BUILTIN_PRESETS, PLOT_PRESET, LIBRARY_KEY, normalizePreset, renderTemplate } from '../presets.js';
 import { requestPool, completionPresets } from '../api.js';
 
 const custom = (name = '旅馆日常') => ({ ...DEFAULT_PRESET, id: 'custom', name,
@@ -26,17 +26,17 @@ function engine() {
 
 test('旧聊天迁移到默认预设，默认提示词保持原来的事件行为', () => {
     const f = engine(); assert.equal(f.s.directorPreset.id, DEFAULT_PRESET.id);
-    assert.match(poolPrompt(f.ctx, f.s, 6)[0].content, /生成 6 个/);
+    assert.match(poolPrompt(f.ctx, f.s, 6).at(-2).content, /生成 6 个/);
     assert.match(hiddenPrompt({ content: '有人敲门。' }), /private scene direction/);
 });
 test('预设库保存、改名、另存、删除默认保护、全局序列化恢复', () => {
     const f = library(); const first = f.lib.save(custom()); assert.equal(f.saves, 1);
-    assert.equal(f.lib.list().length, 2);
+    assert.equal(f.lib.list().length, BUILTIN_PRESETS.length + 1);
     const changed = f.lib.save({ ...first, name: '乡间日常' }); assert.equal(changed.id, first.id);
     const copy = f.lib.save(changed, true); assert.notEqual(copy.id, first.id); assert.equal(copy.name, '乡间日常 (2)');
     assert.throws(() => f.lib.remove(DEFAULT_PRESET.id));
     const restored = new PresetLibrary({ storage: () => JSON.parse(JSON.stringify(f.storage)) });
-    assert.equal(restored.list().length, 3); f.lib.remove(first.id); assert.equal(f.lib.list().length, 2);
+    assert.equal(restored.list().length, BUILTIN_PRESETS.length + 2); f.lib.remove(first.id); assert.equal(f.lib.list().length, BUILTIN_PRESETS.length + 1);
 });
 test('导入导出完整提示词；同名只新增且不覆盖，非法批次原子拒绝', () => {
     const f = library(); const p = f.lib.save(custom()); const exported = f.lib.exportJSON(p);
@@ -56,7 +56,7 @@ test('模板校验与占位符是单次字面替换；固定 JSON / 隐藏演出
     assert.match(hiddenPrompt(event, custom()), /\$& \$` \{\{title\}\}/);
     assert.match(hiddenPrompt(event, custom()), /固定演出规则/);
     const f = engine(); f.s.directorPreset = custom();
-    const system = poolPrompt(f.ctx, f.s, 4)[0].content;
+    const system = poolPrompt(f.ctx, f.s, 4).at(-2).content;
     assert.match(system, /旅馆老板 与 玩家.*4/); assert.match(system, /固定输出协议/);
 });
 test('应用预设清空旧可用池、聊天隔离、刷新保留独立快照', () => {
@@ -65,6 +65,15 @@ test('应用预设清空旧可用池、聊天隔离、刷新保留独立快照',
     f.ctx = JSON.parse(JSON.stringify(f.ctx)); assert.equal(f.d.state().directorPreset.name, '旅馆日常');
     f.ctx = { ...f.ctx, chatId: 'B', chatMetadata: {}, chat: [] }; f.d.switchChat();
     assert.equal(f.d.state().directorPreset.id, DEFAULT_PRESET.id);
+});
+test('剧情预设应用后用于实际事件请求，并能继续替换为自定义预设', () => {
+    const f = engine(); f.s.enabled = false; f.d.applyPreset(PLOT_PRESET);
+    const prompt = poolPrompt(f.ctx, f.s, 10).at(-2).content;
+    assert.ok(prompt.startsWith(PLOT_PRESET.generatorPrompt.replace('{{count}}', '10')));
+    assert.match(prompt, /固定输出协议/); assert.ok(!prompt.includes('{{count}}'));
+    assert.notEqual(hiddenPrompt({ content: '线索指向新的调查地点。' }, f.s.directorPreset, f.ctx),
+        hiddenPrompt({ content: '线索指向新的调查地点。' }, DEFAULT_PRESET, f.ctx));
+    f.d.applyPreset(custom()); assert.equal(f.s.directorPreset.id, 'custom');
 });
 test('切换预设不改本轮已消费事件的隐藏模板，regenerate 原样重放', () => {
     const f = engine(); f.add(); f.d.start('normal'); f.d.intercept('normal'); const original = f.prompt;
@@ -80,11 +89,12 @@ test('手动 pending 保留选择时的注入模板，切换预设后下一轮�
     assert.equal(f.s.cycles[f.s.pendingEvent.cycleKey].injection, prepared);
 });
 test('预设切换取消旧副请求并丢弃迟到结果；主生成期间应用被拒绝', async () => {
-    const f = engine(); const fill = f.d.refill(); f.s.enabled = false; f.d.applyPreset(custom()); f.finishFill();
+    const f = engine(); const fill = f.d.refill(); await new Promise(resolve => setImmediate(resolve));
+    f.s.enabled = false; f.d.applyPreset(custom()); f.finishFill();
     assert.equal(await fill, false); assert.equal(f.s.eventPool.length, 0);
     f.d.start('normal'); assert.throws(() => f.d.applyPreset(DEFAULT_PRESET));
 });
-test('原生参数预设列表兼容数组和映射，不切换主预设且不修改预设对象', async () => {
+test('旧导演参数预设名称不再控制请求，预设列表仍兼容数组和映射', async () => {
     const preset = { temperature: 0.3, top_p: 0.8 }, calls = [];
     const ctx = { mainApi: 'openai', getPresetManager: () => ({ getPresetList: () => ({ preset_names: { '日常参数': 0 } }),
         getCompletionPresetByName: name => name === '日常参数' ? preset : undefined }), ChatCompletionService: {
@@ -93,8 +103,9 @@ test('原生参数预设列表兼容数组和映射，不切换主预设且不�
     assert.deepEqual(completionPresets(ctx), ['日常参数']);
     assert.deepEqual(completionPresets({ mainApi: 'openai', getPresetManager: () => ({ getPresetList: () => ({ preset_names: ['B', 'A'] }) }) }), ['A', 'B']);
     await requestPool(ctx, [], { useCurrentModel: true, directorPreset: { completionPresetName: '日常参数' } }, new AbortController().signal);
-    assert.equal(calls[0][1].temperature, undefined); assert.equal(calls[1].stream, false); assert.equal(preset.temperature, 0.3);
-    await assert.rejects(requestPool(ctx, [], { useCurrentModel: true, directorPreset: { completionPresetName: 'missing' } }, new AbortController().signal), /预设不存在/);
+    assert.equal(calls[0][1].temperature, 0.8); assert.equal(calls[1].stream, false); assert.equal(preset.temperature, 0.3);
+    await requestPool(ctx, [], { useCurrentModel: true, directorPreset: { completionPresetName: 'missing' } }, new AbortController().signal);
+    assert.equal(calls[3].temperature, 0.8);
 });
 test('删除全局预设不影响当前聊天快照，修改库不自动修改其他聊天', () => {
     const f = library(), saved = f.lib.save(custom()), e = engine(); e.s.enabled = false; e.d.applyPreset(saved);

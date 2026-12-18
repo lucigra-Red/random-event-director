@@ -7,7 +7,8 @@ import { progressKey, linked, doupoMaterials } from '../doupo.js';
 import { nativeHeaderReference } from '../headers.js';
 import { Discussion } from '../discussion.js';
 
-const yes = '<!-- chuyue_plot_complete:true -->\n尾声。\n<状态>结束</状态>';
+const prose = '众人沿着山路进入营地。'.repeat(50);
+const yes = '<!-- chuyue_plot_complete:true -->\n尾声。\n<状态>结束</状态>' + prose;
 function fixture(mode, endingMode = 'fixed') {
     let n = 0, prompt;
     const ctx = { characterId: 0, characters: [{ avatar: 'a' }], chatId: 'a', chatMetadata: {}, chat: [], extensionSettings: {} };
@@ -31,7 +32,7 @@ function fixture(mode, endingMode = 'fixed') {
         assert.ok(d.story.select(ctx, s));
     }
     function start() { ctx.chat.push({ is_user: true, mes: '继续' }); d.start(); d.intercept(); return prompt; }
-    function reply(mes = '正文') {
+    function reply(mes = prose) {
         ctx.chat.push({ mes, gen_finished: 'done' });
         d.receive(ctx.chat.length - 1); d.end('normal');
     }
@@ -57,7 +58,7 @@ for (const mode of ['story', 'doupo', 'major', 'chain']) for (const ending of ['
             const p = start();
             assert.match(p, /chuyue_plot_complete:true/); assert.ok(!p.includes('chuyue_plot_complete:false'));
             assert.equal(p.includes(ending === 'smart' ? '收尾提醒' : '进入收尾阶段'), i === target);
-            reply('正文');
+            reply(prose);
         }
         if (ending === 'smart') {
             assert.equal(current().turns, target);
@@ -74,12 +75,12 @@ for (const mode of ['story', 'doupo', 'major', 'chain']) for (const ending of ['
 }
 test('刷新恢复遗漏的完整楼层，暂停和重放不计数', () => {
     const { d, ctx, s, start, reply } = fixture('story', 'smart');
-    start(); ctx.chat.push({ mes: '完成正文', gen_finished: 'ok' }); d.switchChat();
+    start(); ctx.chat.push({ mes: prose, gen_finished: 'ok' }); d.switchChat();
     assert.equal(s.storyEpisode.turns, 1);
     d.switchChat(); assert.equal(s.storyEpisode.turns, 1);
     d.update({ enabled: false }); ctx.chat.push({ mes: yes, gen_finished: 'ok' }); d.update({ enabled: true });
     d.switchChat(); assert.equal(s.storyEpisode.turns, 1);
-    start(); reply('未结束'); assert.equal(s.storyEpisode.turns, 2);
+    start(); reply(prose); assert.equal(s.storyEpisode.turns, 2);
     d.start('regenerate'); ctx.chat.pop(); d.intercept('regenerate'); reply(yes);
     assert.equal(s.storyEpisode.turns, 2);
 });
@@ -89,20 +90,36 @@ test('副 AI 请求不主动携带输出限制', async () => {
         [], { headerPreset: nativeHeaderReference('demo'), maxOutputTokens: 2200 }, new AbortController().signal, { endpoint: 'https://test.invalid/v1', apiKey:'x', model:'test' });
     assert.ok(!('max_tokens' in body || 'max_completion_tokens' in body));
 });
-for (const phase of ['complete', 'incomplete', 'stopped']) test('强制模式：首行 true 等待完整正文和传输 ' + phase, () => {
+for (const phase of ['complete', 'incomplete', 'stopped']) test('强制模式：首行 true 以完成楼层为准 ' + phase, () => {
     const { d, ctx, s, start } = fixture('story', 'smart');
     s.injectionMode = 'force';
     start();
     const bound = d.forcedEvent(), info = { requestRole:'foreground', eventPresent:true };
     d.transport(bound, 'start', info);
     ctx.chat.push({ mes: yes, gen_finished: 'done' });
-    d.receive(ctx.chat.length - 1);
-    assert.equal(s.storyEpisode.turns, 0);
     if (phase === 'stopped') d.stop(true);
+    d.receive(ctx.chat.length - 1);
+    if (phase !== 'stopped') assert.equal(s.storyEpisode, null);
     d.transport(bound, phase, info);
     d.end('normal'); d.switchChat();
-    if (phase === 'complete') assert.equal(s.storyEpisode, null);
+    if (phase !== 'stopped') assert.equal(s.storyEpisode, null);
     else assert.equal(s.storyEpisode.turns, 0);
+});
+
+test('重大事件在传输不可见且正文延迟写入时正常计数', async () => {
+    const { d, ctx, s, start } = fixture('major', 'smart');
+    s.injectionMode = 'force';
+    assert.ok(await d.rollNow());
+    start();
+    d.run.requestStatus = 'missing';
+    d.run.transportPending = 1;
+    d.end('normal');
+    ctx.chat.push({ mes: prose });
+    await new Promise(resolve => setTimeout(resolve, 350));
+    assert.equal(s.majorEvent.turns, 1);
+    d.receive(ctx.chat.length - 1);
+    assert.equal(s.majorEvent.turns, 1);
+    d.dispose();
 });
 
 test('首行只有标记没有正文时不结束，未到目标时可以自然结束', () => {
@@ -126,7 +143,7 @@ test('联动脚本识别一次即可，世界书改变不影响本聊天，其�
     ctx.chatId = 'other'; ctx.chatMetadata = {};
     assert.ok(!linked(ctx, d.state()));
 });
-test('缺少正文提取规则时，后续请求恢复设定的楼层数', async () => {
+test('缺少正文提取规则时，每次仍读取普通模式最近六层', async () => {
     const { d, s, ctx } = fixture('plain');
     s.contextMessages = 16;
     ctx.chat = Array.from({ length: 20 }, (_, i) => ({ mes: '正文' + i, gen_finished: 'ok', is_user: i % 2 === 1 }));
@@ -136,7 +153,22 @@ test('缺少正文提取规则时，后续请求恢复设定的楼层数', async
         return JSON.stringify({ events: [{ title: '剧情', content: '新线索' + lengths.length }] });
     };
     for (let i = 0; i < 3; i++) assert.ok(await d.refill(true));
-    assert.deepEqual(lengths, [4, 16, 16]);
+    assert.deepEqual(lengths, [6, 6, 6]);
+});
+test('已生效的剧情使用新楼层计数，缺少完成字段时等待结束通知', () => {
+    const { d, ctx, s, start, reply } = fixture('story', 'smart');
+    start(); reply();
+    const track = s.storyEpisode;
+    assert.equal(track.turns, 1);
+    d.start('normal'); d.intercept('normal'); // 第二条 AI 回复沿用同一条用户消息。
+    d.run.requestStatus = 'missing'; d.run.requestFinal = true;
+    ctx.chat.push({ mes: prose });
+    d.receive(ctx.chat.length - 1, 'normal');
+    assert.equal(track.turns, 1);
+    d.end('normal');
+    assert.equal(track.turns, 2);
+    d.receive(ctx.chat.length - 1, 'normal');
+    assert.equal(track.turns, 2);
 });
 test('命轨进行中确认方向，等到下一阶段再生成，取消后可以重新抽取', async () => {
     const { d, s, start, reply } = fixture('chain');
@@ -195,7 +227,7 @@ for (const empty of [true, false]) test((empty ? '空回' : '停止') + '后重�
     assert.notEqual(first, next);
     d.start('regenerate'); d.intercept('regenerate');
     if (empty) ctx.chat.pop();
-    ctx.chat.push({mes:'新正文', gen_finished:'done'});
+    ctx.chat.push({mes:prose, gen_finished:'done'});
     d.receive(ctx.chat.length - 1, 'regenerate'); d.end('regenerate');
     assert.equal(s.cycles[d.run.cycleKey].event.id, next);
     assert.equal(s.pendingEvent, null);
@@ -209,4 +241,97 @@ test('删除当前阶段楼层后重新计算收尾时机', () => {
     ctx.chat.pop(); d.invalidate('delete', ctx.chat.length);
     assert.equal(s.storyEpisode.turns, 0);
     assert.doesNotMatch(start(), /进入收尾阶段/);
+});
+
+test('重大事件遇到只有思考和变量的回复不推进，不足 500 字的正文不计数', async () => {
+    const { d, s, start, reply } = fixture('major');
+    assert.ok(await d.rollNow());
+    await new Promise(resolve => setImmediate(resolve));
+    start();
+    reply('<think>过程</think><UpdateVariable>内容</UpdateVariable>');
+    assert.equal(s.majorEvent?.turns ?? 0, 0);
+    start();
+    reply('嗯。');
+    assert.equal(s.majorEvent?.turns, 0);
+});
+
+test('普通池刷新只统计完成并有正文的楼层', () => {
+    const { d, s, ctx } = fixture('major');
+    s.poolRefreshTurns = 3;
+    s.eventPoolGenerationTurn = 0;
+    ctx.chat.push({ is_user: true, mes: '开始' },
+        { mes: '有效正文', gen_finished: true },
+        { mes: '还没完成', gen_finished: false },
+        { mes: '<think>只有思考</think>', gen_finished: true },
+        { mes: '短回复。', extra: { random_event_director_v1: { confirmedFloor: true } } });
+    assert.equal(d.poolExpired(ctx, s), false);
+    ctx.chat.push({ mes: '到了。', gen_finished: true });
+    assert.equal(d.poolExpired(ctx, s), true);
+});
+
+for (const length of [499, 500, 501]) test('推进字数边界 ' + length, () => {
+    const { d, s, start, reply } = fixture('story','smart');
+    start();
+    reply('<think>' + prose + '</think><story>' + '文'.repeat(length) + '</story>');
+    assert.equal(s.storyEpisode.turns, Number(length >= 500));
+    d.dispose();
+});
+
+test('空回重生成与 Swipe 可在传输缺失时计入同一楼层一次', () => {
+    for (const type of ['regenerate','swipe']) {
+        const { d, s, ctx, start, reply } = fixture('story','smart');
+        s.injectionMode = 'force';
+        start(); reply('');
+        d.start(type); d.intercept(type);
+        d.run.requestStatus = 'missing'; d.run.transportFailed = true;
+        ctx.chat.at(-1).mes = prose;
+        d.receive(ctx.chat.length - 1, type); d.end(type);
+        assert.equal(s.storyEpisode.turns, 1);
+        d.receive(ctx.chat.length - 1, type);
+        assert.equal(s.storyEpisode.turns, 1);
+        d.dispose();
+    }
+});
+
+test('持续事件在没有生成回调且夹有系统楼层时仍可计数', () => {
+    const { d, s, ctx, start, reply } = fixture('story','smart');
+    start(); reply();
+    ctx.chat.push({ is_user: true, mes: '继续' }, { is_system: true, mes: '系统' }, { mes: prose });
+    d.receive(ctx.chat.length - 1);
+    assert.equal(s.storyEpisode.turns, 2);
+    d.receive(ctx.chat.length - 1);
+    assert.equal(s.storyEpisode.turns, 2);
+    d.dispose();
+});
+
+test('补算通知之前遗漏的楼层，并保留附加标记丢失的有效楼层', () => {
+    const { d, s, ctx, start, reply } = fixture('story','smart');
+    start(); reply();
+    ctx.chat.push({ is_user: true, mes: '继续' }, { mes: prose, gen_finished: true },
+        { is_user: true, mes: '继续' }, { mes: prose, gen_finished: true });
+    d.receive(5); d.receive(5);
+    assert.equal(s.storyEpisode.turns, 3);
+    delete ctx.chat[1].extra;
+    ctx.chat.pop(); d.invalidate('delete', 5);
+    assert.equal(s.storyEpisode.turns, 2);
+    assert.deepEqual(s.storyEpisode.floors.map(row => row.id), [1, 3]);
+    d.dispose();
+});
+
+test('缺少注入记录和消息通知时，结束信号仍处理延迟写入的正文', async () => {
+    const { d, s, ctx, start, reply } = fixture('story','smart');
+    start(); reply();
+    ctx.chat.push({ is_user: true, mes: '继续' });
+    d.start('normal'); d.end('normal');
+    ctx.chat.push({ mes: prose });
+    await new Promise(resolve => setTimeout(resolve, 350));
+    assert.equal(s.storyEpisode.turns, 2);
+    d.dispose();
+});
+
+test('超过 500 字的 HTML 网关错误页面仍不计数', () => {
+    const { d, s, start, reply } = fixture('story','smart');
+    start(); reply('<html><title>502 Bad Gateway</title><body>' + prose + '</body></html>');
+    assert.equal(s.storyEpisode.turns, 0);
+    d.dispose();
 });

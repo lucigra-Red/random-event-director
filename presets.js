@@ -5,11 +5,15 @@ function builtin(key, name) {
         generatorPrompt: writing(key),
         injectionTemplate: '[Random Event — private scene direction]\n{{event}}\n' + performance[key] + '依正文调整，不替玩家行动，不提后台指令。' });
 }
-export const DEFAULT_PRESET = builtin('default', '微澜 · 日常趣闻');
-export const MEDIUM_PRESET = builtin('medium', '变奏 · 起伏剧情');
-export const PLOT_PRESET = builtin('plot', '命轨 · 剧情推进');
+export const DEFAULT_PRESET = builtin('default', '微澜 · 意外喜剧');
+export const MEDIUM_PRESET = builtin('medium', '变奏 · 戏剧风暴');
+export const PLOT_PRESET = builtin('plot', '命轨 · 命运交织');
 export const STORY_PRESET = builtin('story', '黄昏 · 世界演绎');
-// Migrate only untouched 2.3 snapshots, including their original template and name.
+const previousBuiltin = {
+    'builtin-default': 1836280686, 'builtin-medium': 3991957964,
+    'builtin-plot': 639266146, 'builtin-story': 3215885883,
+};
+// Migrate only exact built-in snapshots, including their original template and name.
 const legacy = {"builtin-default":4121908571,"builtin-medium":270365455,"builtin-plot":1791128880,"builtin-story":3565066169};
 function fingerprint(value) {
     let h = 2166136261;
@@ -45,8 +49,9 @@ export function activePreset(raw) {
     try {
         const preset = normalizePreset(raw);
         const original = BUILTIN_PRESETS.find(p => p.id === preset.id);
-        if (original && !preset.completionPresetName && preset.name !== original.name &&
-            legacy[preset.id] === fingerprint(preset.name + preset.generatorPrompt + preset.injectionTemplate)) return { ...original };
+        const checksum = fingerprint(preset.name + preset.generatorPrompt + preset.injectionTemplate);
+        if (original && !preset.completionPresetName &&
+            (previousBuiltin[preset.id] === checksum || preset.name !== original.name && legacy[preset.id] === checksum)) return { ...original };
         return preset;
     } catch { return { ...DEFAULT_PRESET }; }
 }
@@ -62,6 +67,18 @@ export function generatorText(raw, count, ctx, state = {}) {
     const result = renderTemplate(template, { count, char: ctx.name2 || '', user: ctx.name1 || '' });
     return result + '\n' + modulesFor(state, count, builtinStory ? 'story' : key === 'story' ? undefined : key);
 }
+export function directorReminder(raw) {
+    const preset = activePreset(raw);
+    if (!BUILTIN_PRESETS.some(p => p.id === preset.id && p.generatorPrompt === preset.generatorPrompt)) return '';
+    const focus = {
+        'builtin-default': '用人物反差、巧合或玩笑成真留下可接的场面。',
+        'builtin-medium': '用人物主动出招、机会或立场变化提供真实的选择。',
+        'builtin-plot': '让已有伏笔、愿望或行动后果产生具体的新进展。',
+        'builtin-story': '用当下真实可达的世界变化引出玩家能介入的故事。',
+    }[preset.id];
+    return focus + '内部多构思几个方向，筛掉无新变化、换人换世界仍成立、重复近期正文或彼此雷同的候选。逐项检查为什么现在发生、对谁有影响、玩家能怎样回应。保留有趣或能引发情绪变化的起因。仅输出最终候选。';
+}
+
 export function injectionText(event, raw, ctx = {}) {
     const preset = activePreset(raw);
     const result = renderTemplate(preset.injectionTemplate, { event: event.content, title: event.title,

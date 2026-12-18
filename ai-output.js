@@ -1,6 +1,7 @@
 import { GenerationError, readGenerationText } from './generation-errors.js';
 import { generationLimit } from './request-limits.js';
 import { presetCopy } from './preset-adaptation.js';
+import { directorReminder } from './presets.js';
 
 const jobs = new WeakMap();
 export const reports = new WeakMap();
@@ -8,11 +9,12 @@ const examples = {
     adapt: { exclude: [1,3] },
     chat: { reply:'自然的聊天回复', summary:'本次讨论方向' },
     index: { entries:[{ i:0,c:1,n:'名字' }] },
+    indexTypes: { storyMode:'structured', characterMode:'fixed' },
     finalIndex: { entries:[{ i:0,c:1,n:'名字' }], storyMode:'structured', characterMode:'fixed' },
     unlock: { allowed:[{ id:1,quotes:['本局正文的逐字证据'] }] },
 };
 const labels = { pool:'事件池生成', instant:'即时投掷', guide:'方向事件', story:'黄昏剧情', doupo:'斗破剧情',
-    adapt:'预设适配', chat:'剧情讨论', index:'世界书索引', finalIndex:'世界书索引', unlock:'剧情前置核对', diagnose:'智能排查' };
+    adapt:'预设适配', chat:'剧情讨论', index:'世界书索引', finalIndex:'世界书索引', indexTypes:'世界书索引', unlock:'剧情前置核对', diagnose:'智能排查', refinement:'剧情精炼' };
 
 export function finalInstruction(kind, state, count = state.targetCount) {
     const event = {id:'evt_001', title:'标题', summary:'简介', type:'social',severity:'ordinary',weight:10,danger:false,content:'事件起因'};
@@ -39,26 +41,28 @@ export async function requestAI(d, ctx, messages, state, controller, timeout, ca
     if (!['diagnose','adapt'].includes(kind) && d.requireSetup && !d.requireSetup(ctx)) {
         throw new GenerationError('missing-preset', '请打开新手引导，配置副 AI 连接并选择酒馆预设和玩法。');
     }
-    const instruction = kind === 'diagnose' ? '' : finalInstruction(kind, state, count);
-    const outbound = instruction ? [...messages, {role:'system',content:instruction}] : messages;
+    const instruction = ['diagnose', 'refinement'].includes(kind) ? '' : finalInstruction(kind, state, count);
+    const reminder = ['pool', 'guide', 'story', 'instant'].includes(kind) ? directorReminder(state.directorPreset) : '';
+    const outbound = instruction ? [...messages, ...(reminder ? [{role:'system',content:reminder}] : []),
+        {role:'system',content:instruction}] : messages;
     const config = d.connection?.read();
     const start = Date.now(), label = labels[kind];
     const job = { owner:state.owner, label, start, streaming:!config?.nonStreaming, chars:0 };
     d.aiJobs ??= new Map();
     d.aiJobs.set(controller,job);
     const name = state.headerPreset?.nativePresetName;
-    const copy = presetCopy(ctx, name);
-    const applied = !['index','finalIndex','unlock','adapt','diagnose'].includes(kind);
+    const copy = kind === 'refinement' ? null : presetCopy(ctx, name);
+    const applied = !['index','finalIndex','indexTypes','unlock','adapt','diagnose'].includes(kind);
     const skip = new Set(copy?.adaptation?.excluded);
     const limit = generationLimit(state,controller,timeout,cancel);
     try {
-        d.trace('副 AI 请求','info',label + ' · 正在等待副 AI 返回。',{},state.owner,'');
+        d.trace('副 AI 请求','info',label + ' · 正在等待副 AI 返回。',{ finalChars: outbound.reduce((sum, message) => sum + (message.content?.length || 0), 0) },state.owner,'');
         d.progressChanged?.();
-        const raw = await Promise.race([d.request(ctx,outbound,state,signal, n => { job.chars = n; }),limit.promise]);
+        const raw = await Promise.race([d.request(ctx,outbound,state,signal, n => { job.chars = n; }, kind),limit.promise]);
         signal.throwIfAborted();
         const chars = typeof raw === 'string' ? raw.length : 0;
         d.trace('副 AI 返回','success',label + ' · 已收到响应。',{characters:chars},state.owner,'');
-        if (kind !== 'diagnose' && d.diagnostics?.enabled && typeof raw === 'string') {
+        if (!['diagnose', 'refinement'].includes(kind) && d.diagnostics?.enabled && typeof raw === 'string') {
             const safe = redactor(config?.apiKey);
             const entries = (applied || kind === 'adapt' ? copy?.entries || [] : []).map((e,i)=>({
                 number:i+1, name:safe(e.name), status: !applied ? '仅作审查资料' : skip.has(i) ? '已排除' : '启用',

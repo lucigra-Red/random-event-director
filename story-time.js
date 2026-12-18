@@ -1,3 +1,5 @@
+import { stripReasoning, hasNarrativeContent } from './story-text.js';
+
 // Story calendar values only: UTC is used for arithmetic, never the computer clock.
 export function storyTime(value, endOfDay = false) {
     const raw = typeof value === 'number' && Number.isInteger(value) ? String(value) : String(value || '').trim();
@@ -15,7 +17,7 @@ export function storyTime(value, endOfDay = false) {
     return { timestamp, text: h === undefined ? date : `${date} ${pad(hour)}:${pad(min)}` };
 }
 export function extractStoryTime(text) {
-    const clean = String(text || '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;|&#160;/g, ' ').replace(/\*\*/g, '');
+    const clean = stripReasoning(String(text || '')).replace(/<[^>]*>/g, ' ').replace(/&nbsp;|&#160;/g, ' ').replace(/\*\*/g, '');
     const date = /^(\d{4}\s*[-/.年]\s*\d{1,2}\s*[-/.月]\s*\d{1,2}日?(?:\s*(?:\([^)]{1,12}\)|（[^）]{1,12}）))?(?:[T \t]+\d{1,2}[:：时]\d{1,2}分?)?(?::\d{2})?)/;
     const labels = /(?:当前(?:日期|时间)|故事时间|世界时间|日期时间|日期|时间|datetime|date|time)[\s"'【】\[\]：:=|]*/gi;
     let found = null;
@@ -30,11 +32,14 @@ export function extractStoryTime(text) {
     return header ? storyTime(header[1]) : null;
 }
 export function currentStoryTime(ctx) {
-    for (let i = (ctx.chat?.length || 0) - 1; i >= 0; i--) {
+    let inspected = 0;
+    for (let i = (ctx.chat?.length || 0) - 1; i >= 0 && inspected < 3; i--) {
         const message = ctx.chat[i];
         if (message?.is_user || message?.is_system || !String(message?.mes || '').trim()) continue;
-        if (!message.gen_finished && i !== 0) continue; // Never use a partially streamed reply.
-        return extractStoryTime(message.mes);
+        if (i !== 0 && !message.gen_finished && !message.extra?.random_event_director_v1?.confirmedFloor) continue;
+        const time = extractStoryTime(message.mes);
+        if (time) return { ...time, floor: i };
+        if (hasNarrativeContent(message)) inspected++;
     }
     return null;
 }

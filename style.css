@@ -563,7 +563,7 @@
 :is(#red_event_tracker,#red_director_story_cue)[data-kind="story"] { --ink: 49 29 52; --light: #ffca92; }
 :is(#red_event_tracker,#red_director_story_cue)[data-kind="doupo"] { --ink: 59 30 17; --light: #ffa954; }
 #red_event_tracker {
-    position: fixed; z-index: 9990; right: max(9px, env(safe-area-inset-right));
+    position: fixed; z-index: 10001; right: max(9px, env(safe-area-inset-right));
     top: calc(max(48px, var(--topBarBlockSize, 0px)) + env(safe-area-inset-top) + 9px);
     width: clamp(151px, 45vw, 228px); max-width: calc(100vw - 16px);
     display: grid; justify-items: end; pointer-events: none; font: 13px/1.45 system-ui, sans-serif;
@@ -596,11 +596,11 @@
 #red_event_tracker .red-story-countdown span { display: block; height: 100%; background: var(--light); transform-origin: right; opacity: .78; }
 #red_event_tracker .red-story-progress-toggle {
     display: flex; align-items: center; gap: 5px; touch-action: none; user-select: none;
-    min-height: 44px; padding: 0 10px; font-size: 17px;
+    min-height: 44px; padding: 0 12px; font-size: 21px;
     background: linear-gradient(transparent 7px,rgb(var(--ink) / .74) 7px calc(100% - 7px),transparent calc(100% - 7px));
     border-radius: 22px; cursor: grab;
 }
-#red_event_tracker b { font-size: 12px; font-weight: 500; }
+#red_event_tracker b { font-size: 14px; font-weight: 600; }
 #red_director_dice_dock.red-dusk .red-dice-feedback { background: #352832ed; color: #efd1ae; }
 #red_director_window .red-window-tools .red-story-mode-switch, #red_director_event_window .red-story-mode-switch {
     font-size: 11px; min-height: 30px; min-width: 0; padding: 4px 9px; border: 1px solid #77624b;

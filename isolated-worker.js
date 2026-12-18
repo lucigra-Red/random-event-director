@@ -14,9 +14,11 @@ function contentText(value) {
     return value.map(p => typeof p === 'string' ? p : ['text', 'output_text'].includes(p?.type) ? p.text : '').join('');
 }
 
-async function readStream(response) {
+async function readStream(response, includeFinish) {
     const reader = response.body.getReader(), decoder = new TextDecoder();
     let buffer = '', text = '', json = false, hasEvents = false;
+    let finishReason, refusal;
+    const result = () => includeFinish ? { content: text, finish_reason: finishReason, refusal } : text;
     function consume(block) {
         const lines = block.split(/\r\n|\r|\n/);
         const data = lines.filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n');
@@ -31,6 +33,10 @@ async function readStream(response) {
         const frame = JSON.parse(data);
         if (frame?.error) throw failure(frame);
         const choice = frame?.choices?.[0];
+        if (includeFinish) {
+            finishReason = choice?.finish_reason ?? finishReason;
+            refusal ||= Boolean(choice?.delta?.refusal || choice?.message?.refusal);
+        }
         const chunk = contentText(choice?.delta?.content ?? choice?.message?.content ?? choice?.text);
         if (chunk) {
             text += chunk;
@@ -47,20 +53,20 @@ async function readStream(response) {
             if (!json) {
                 const blocks = buffer.split(/\r\n\r\n|\n\n|\r\r/);
                 buffer = blocks.pop();
-                for (const block of blocks) if (consume(block)) return text;
+                for (const block of blocks) if (consume(block)) return result();
             }
             if (done) break;
         }
         if (json) return JSON.parse(buffer);
         if (buffer.trim()) consume(buffer);
         if (!hasEvents && buffer.trim()) throw new SyntaxError();
-        return text;
+        return result();
     } finally {
         await reader.cancel().catch(() => {});
     }
 }
 
-self.onmessage = async ({ data: { action, headers, payload } }) => {
+self.onmessage = async ({ data: { action, headers, payload, includeFinish } }) => {
     try {
         const endpoint = action === 'status' ? 'status' : 'generate';
         const response = await fetch('/api/backends/chat-completions/' + endpoint, {
@@ -73,7 +79,7 @@ self.onmessage = async ({ data: { action, headers, payload } }) => {
             try { detail = JSON.parse(raw); } catch { detail = raw.slice(0, 500); }
             throw failure(detail, response.status);
         }
-        const result = payload.stream && response.body ? await readStream(response) : await response.json();
+        const result = payload.stream && response.body ? await readStream(response, includeFinish) : await response.json();
         if (result?.error) throw failure(result);
         self.postMessage({ result });
     } catch (e) {

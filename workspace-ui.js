@@ -32,7 +32,7 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
       <nav class="red-tabs" aria-label="导演系统页面"><button type="button" data-view="chat" aria-pressed="true">剧情讨论</button><button type="button" data-view="events" aria-pressed="false">随机事件</button><button type="button" data-view="pool" aria-pressed="false">事件池</button><button type="button" data-view="settings" aria-pressed="false">设置</button><button type="button" data-view="logs" aria-pressed="false">诊断日志</button></nav><div class="red-owner" data-window-role="owner"></div>
       <div class="red-chat-view" data-page="chat"><div class="red-persona-chatbar"><small data-window-role="persona-hint"></small><label>聊天人设 <select data-window-role="persona" aria-label="小窗聊天人设"></select></label></div><div class="red-guide-status" data-window-role="guide-status"></div>
         <div class="red-transcript" data-window-role="messages" role="log" aria-label="导演讨论记录" aria-live="polite"></div>
-        <div class="red-proposal" data-window-role="proposal" hidden><div class="red-summary-card"><strong><span aria-hidden="true">✧</span> 本次方向总结</strong><p data-window-role="summary"></p></div><div class="red-window-actions"><button type="button" data-window="accept">应用到下一次事件</button><button type="button" data-window="reject">不应用</button></div><small>也可以直接继续讨论，上一份未确认总结会自动作废。</small></div>
+        <div class="red-proposal" data-window-role="proposal" hidden><div class="red-summary-card"><strong><span aria-hidden="true">✧</span> 本次方向总结</strong><p data-window-role="summary"></p></div><div class="red-window-actions"><button type="button" data-window="accept">应用到下一次事件</button><button type="button" data-window="reject">不应用</button></div><small>下一次成功回复后会更新这份总结。</small></div>
         <div class="red-discussion-notice"><p class="red-window-notice" data-window-role="notice" role="status"></p><button type="button" data-window="retry-chat" aria-label="重试回复" title="重试回复" hidden><span aria-hidden="true">↻</span></button></div>
         <div class="red-composer"><textarea rows="2" maxlength="4000" aria-label="导演讨论输入" placeholder="说说你想要的方向…\nEnter 发送，Shift+Enter 换行"></textarea><button type="button" data-window="send" aria-label="发送导演讨论">发送</button><button type="button" data-window="stop" hidden>停止</button></div>
         <footer class="red-chat-footer"><button type="button" data-window="clear">清空讨论记录</button><small>仅当前聊天 · 确认后只影响一次事件</small></footer>
@@ -174,6 +174,7 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
     let page = 'chat', owner = null, notice = '', eventNotice = '', pendingId = null, transcriptKey = '', poolKey = '', lastFocus = null;
     let disposed = false, eventTask = null, shownFailureId = null;
     let storyProgressTurn = null, storyProgressTimer = null, storyProgressFade = null;
+    let trackerStatus = '';
     let storyCountdownMotion = null, storyCueEpisode = null, cancelCue = null;
     let cueEvent = null;
     const mini = name => eventWindow.querySelector(`[data-mini="${name}"]`);
@@ -209,6 +210,7 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         if (event.type === 'pageshow') reflow();
         if (!miniCanvas.isConnected) restoreDice();
         else dice.redraw();
+        refresh();
     }
     storyCue.addEventListener('click', () => {
         const displayed = cueEvent;
@@ -469,7 +471,8 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
             if (state.pendingEvent?.cycleKey && state.pendingEvent.guideId !== disc.guide.id) { const hint = doc.createElement('small'); hint.textContent = '当前已准备的回合保留原安排；本方向用于下一次新事件。'; guideStatus.append(hint); }
             if (!state.enabled) { const hint = doc.createElement('small'); hint.textContent = '请在设置中开启本聊天的随机事件导演。'; guideStatus.append(hint); }
         } else guideStatus.textContent = disc?.lastUsed ? '上次方向已使用并清空 · 新事件按普通设置生成' : (disc?.proposal ? '总结尚未应用' : '自由讨论 · 当前没有待用方向');
-        get('proposal').hidden = !disc?.proposal; get('summary').textContent = disc?.proposal?.summary || '';
+        get('proposal').hidden = !disc?.proposal || !!director.discussion?.chatTask;
+        get('proposal').querySelector('strong').lastChild.textContent = disc?.proposal?.messageId === disc?.messages.at(-1)?.id && !disc?.retryMessageId ? ' 本次方向总结' : ' 上次方向总结（本次未生成新总结）'; get('summary').textContent = disc?.proposal?.summary || '';
         button('accept').disabled = director.busy;
         const running = Boolean(director.discussion?.chatTask);
         button('send').disabled = !state || running; button('send').hidden = running; button('stop').hidden = !running;
@@ -574,15 +577,39 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         if (storyProgressTurn !== turn) {
             storyProgressTurn = turn;
             showDetails = false;
-            if (turn && auto && (track?.turns || !allowCue)) showStoryProgress();
+            if (turn && auto) showStoryProgress();
             else resetStoryProgress();
         }
         const expanded = visible && !flash && (!auto || showDetails || storyProgressTimer !== null || storyProgressFade !== null);
+        const wasTrackerHidden = tracker.hidden;
         tracker.hidden = flash || !visible || !storyCue.hidden;
         tracker.dataset.kind = kind;
         tracker.classList.toggle('is-detail', showDetails);
         dockStatusCard.hidden = !expanded;
         storyProgressButton.hidden = flash || !visible || expanded;
+        if (!tracker.hidden) {
+            const restored = !tracker.isConnected || dockStatusCard.parentNode !== tracker ||
+                storyProgressButton.parentNode !== tracker;
+            if (restored) {
+                tracker.append(dockStatusCard, storyProgressButton);
+                if (!tracker.isConnected) doc.body.append(tracker);
+            }
+            if (restored || wasTrackerHidden) {
+                if (tracker.style.left) placeWidget(tracker);
+                if (restored) director.trace('事件追踪栏', 'info', '已恢复追踪栏。', { turns: track?.turns }, currentOwner, '');
+            }
+        }
+        const status = !item ? '' : tracker.hidden
+            ? !state.enabled ? '已暂停' : state.trackerDisplay === 'hidden' ? '设置为完全隐藏'
+                : flash ? '瞬时事件' : '等待登场演出结束'
+            : expanded ? '展开' : '收起';
+        const statusKey = status && JSON.stringify([identity, status, state.trackerDisplay]);
+        if (statusKey !== trackerStatus) {
+            trackerStatus = statusKey;
+            if (status && status !== '瞬时事件') director.trace('事件追踪栏', 'info',
+                label + ' · ' + status + ' · 显示设置 ' + state.trackerDisplay,
+                { turns: track?.turns, trackerAttached: tracker.isConnected }, currentOwner, '');
+        }
         storyProgressButton.setAttribute('aria-label', '展开' + label + '，' + fraction);
         storyProgressButton.querySelector('b').textContent = fraction;
         storyCountdown.hidden = !auto || showDetails;

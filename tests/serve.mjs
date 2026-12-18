@@ -7,6 +7,14 @@ const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; ch
 http.createServer(async (req, res) => {
     try {
         const url = new URL(req.url, 'http://127.0.0.1');
+        if (req.method === 'POST' && url.pathname === '/api/backends/chat-completions/status') {
+            let body = ''; for await (const chunk of req) body += chunk;
+            const payload = JSON.parse(body);
+            const valid = payload.chat_completion_source === 'custom' && payload.custom_url === 'https://models.invalid/v1'
+                && JSON.parse(payload.custom_include_headers).Authorization === 'Bearer test-model-key';
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify(valid ? { data: [{ id: 'moon-chat' }, { id: 'moon-pro' }] } : { error: true })); return;
+        }
         const name = url.pathname === '/' ? '/tests/browser-harness.html' : decodeURIComponent(url.pathname);
         const target = path.resolve(root, '.' + name);
         if (!target.startsWith(root + path.sep)) { res.writeHead(403).end(); return; }

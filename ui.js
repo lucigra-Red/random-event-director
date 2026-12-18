@@ -64,11 +64,7 @@ export function mountUI(director, context, doc = document) {
         <label class="red-column">随机事件概率（%）<input class="text_pole" type="number" min="0" max="100" data-setting="triggerProbability"></label>
       </div></section>
       <section class="red-settings-section"><h3>上下文与参考</h3><div class="red-settings-content">
-        <label class="red-column">近期消息数量<input class="text_pole" type="number" min="1" max="40" data-setting="contextMessages"></label>
-        <div class="red-setting-row"><label><input type="checkbox" data-setting="includeHiddenMessages"> 读取隐藏楼层</label>
-        ${settingHelp('读取隐藏楼层', '<p>后续事件生成和小窗讨论也会读取隐藏楼层，按近期消息数量读取完整楼层。不改变主聊天的隐藏状态。</p>')}</div>
-        <div class="red-setting-row"><label><input type="checkbox" data-setting="useMainPromptContext"> 提示词参考</label>
-        ${settingHelp('提示词参考', '<p>准备事件池和方向候选前，通过酒馆预览读取已组装的世界书、记忆和剧情提示词，交给副 AI 生成事件。无需发送聊天，不会生成主 AI 回复或读取输入框草稿。</p><p>支持聊天补全和文本补全。只读取文本，不按字数截断。仅在正式发送时生效的扩展内容可能不会出现在预览中。读取失败后暂停，可手动重试。</p>')}</div>
+        <p class="red-help">自动参考酒馆提示词。普通模式补入最近 6 层，黄昏模式补入 16 层，包含隐藏楼层，跳过 0 楼。无法取得预览时使用近期正文和背景资料。</p>
         <p class="red-help red-inline-status" data-role="main-prompt-status"></p>
       </div></section>
       <section class="red-settings-section"><h3>显示与注入</h3><div class="red-settings-content">
@@ -83,7 +79,9 @@ export function mountUI(director, context, doc = document) {
       </div></section>
       <details class="red-advanced"><summary>高级设置<small>事件池 · 回合 · 超时</small></summary><div class="red-settings-grid">
         <div class="red-setting-row red-setting-wide"><label><input type="checkbox" data-setting="smartExtract"> 智能提取正文</label>
-        ${settingHelp('智能提取正文', '<p>首次生成候选最多读取 4 层，同时识别最近一两条 AI 回复的格式。成功后按设定层数提取正文，尽量过滤状态栏、推演和双语原文。0 楼与用户输入保留原文，不参与识别。</p><p>识别失败保留原文，下次生成再试。不会单独调用 AI。开启提示词参考时优先使用酒馆组装的完整文本。</p>')}</div>
+        ${settingHelp('智能提取正文', '<p>对补入的近期正文使用已识别的格式。生成候选时可以一并识别最近一两条 AI 回复的格式。识别失败时继续使用本地清理过的正文。</p>')}</div>
+        <div class="red-setting-row red-setting-wide"><label><input type="checkbox" data-setting="semanticRefinement"> 剧情精炼（实验性）</label>
+        ${settingHelp('剧情精炼', '<p>如果副 AI 在生成事件或讨论剧情时拒绝回复，可以开启后再试。初月会先整理已经发生的剧情，再继续生成或讨论。平时能正常使用，保持关闭即可。</p>')}</div>
         <div class="red-setting-row red-setting-wide"><label><input type="checkbox" data-setting="strictPool"> 严格事件池校验</label>
         <small>默认自动修复格式，保留至少 60% 有效候选。勾选后要求完整 JSON 和全部有效候选。</small></div>
         <div class="red-setting-field"><label class="red-column">事件池目标数量<input class="text_pole" type="number" min="1" max="20" data-setting="targetCount"></label></div>
@@ -157,14 +155,13 @@ export function mountUI(director, context, doc = document) {
             el.disabled = !s || (name === 'triggerProbability' && (s.fixedRoundEnabled || s.progressionMode))
                 || (name === 'timeoutSeconds' && s.unlimitedGenerationTime)
                 || (['fixedRoundEnabled', 'fixedRoundInterval'].includes(name) && s.progressionMode)
-                || (['injectionMode', 'useMainPromptContext', 'progressionMode', 'smartExtract'].includes(name) && director.busy);
+                || (['injectionMode', 'progressionMode', 'smartExtract'].includes(name) && director.busy);
             if (el.type === 'checkbox') el.checked = Boolean(s?.[name]);
             else if (doc.activeElement !== el) el.value = s?.[name] ?? '';
         }
         field('feimu-options').hidden = !s?.feimu;
         field('timeout-field').hidden = s?.unlimitedGenerationTime !== false;
         field('fixed-rounds').hidden = !s?.fixedRoundEnabled;
-        field('main-prompt-status').hidden = !s?.useMainPromptContext;
         field('main-prompt-status').textContent = director.mainPromptSnapshot()
             ? '最近一次已取得当前提示词；下次生成候选时会重新读取。'
             : '准备事件候选时自动读取当前提示词，无需先发送聊天。';

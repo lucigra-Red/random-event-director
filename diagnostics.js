@@ -14,10 +14,11 @@ export const bodyFailureMessages = Object.freeze({
 });
 
 const detailKeys = new Set(['startFloor', 'replyFloor', 'turns', 'closing', 'duration', 'count', 'needed', 'characters', 'contextMessages', 'probability', 'roll', 'poolCount', 'interval', 'roundProgress',
+    'promptChars', 'promptFilteredChars', 'historyFilteredChars', 'worldbookFilteredChars', 'recentChars', 'rawRecentChars', 'cleanedRecentChars', 'storyTimeSource', 'finalChars', 'cacheHit', 'trackerAttached',
     'guideCount', 'expectedCharacters', 'scannedCharacters', 'eventFound', 'storeReadable', 'storeMatches', 'assembledHook', 'requestHook', 'truncated',
     'forceInjection', 'eventPresent', 'changed', 'httpStatus', 'durationMs', 'requestNumber', 'notificationNumber', 'activeRequests', 'samePayloadCount',
     'helperAvailable', 'scriptListAvailable', 'scriptCount', 'scriptEnabled', 'scriptWindowPresent', 'helperActiveCalls']);
-const enumDetails = { generationType: ['normal', 'regenerate', 'swipe', 'continue', 'append', 'quiet', 'impersonate', 'unknown'],
+const enumDetails = { extractionMode: ['local', 'smart', 'learning'], generationType: ['normal', 'regenerate', 'swipe', 'continue', 'append', 'quiet', 'impersonate', 'unknown'],
     bodyReason: Object.keys(bodyFailureMessages),
     connectionMode: ['current', 'independent'], injectionMode: ['user', 'system', 'force'],
     requestRole: ['foreground', 'background', 'secondary', 'unknown'],
@@ -25,7 +26,7 @@ const enumDetails = { generationType: ['normal', 'regenerate', 'swipe', 'continu
     injectionTarget: ['system', 'prompt-prefix', 'none'], sourceEvidence: ['stack', 'unknown'],
     endpointType: ['chat-backend', 'text-backend', 'chat-api'], outcome: ['response', 'aborted', 'network-error', 'complete', 'incomplete'],
     scriptScope: ['global', 'preset', 'character', 'unknown'], scriptEvidence: ['api-call', 'iframe-stack', 'generation-id', 'candidate', 'unknown'] };
-const safeTextKeys = new Set(['requestId', 'samePayloadAs', 'model', 'sourcePlugins', 'sourceFrames', 'notificationType', 'advice',
+const safeTextKeys = new Set(['storyTime', 'requestId', 'samePayloadAs', 'model', 'sourcePlugins', 'sourceFrames', 'notificationType', 'advice',
     'helperVersion', 'helperCallId', 'helperMethod', 'helperEvent', 'scriptName', 'scriptId', 'candidateScripts']);
 const normalize = text => text.replace(/\s+/g, ' ').trim();
 export function inspectPrompt(payload, injection, eventContent) {

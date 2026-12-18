@@ -45,7 +45,7 @@ function omitSampling(payload, enabled) {
 }
 
 // Each request owns its worker. Terminating it also stops the fetch and stream reader.
-function isolatedRequest(ctx, action, payload, signal, onProgress) {
+function isolatedRequest(ctx, action, payload, signal, onProgress, kind) {
     signal.throwIfAborted();
     return new Promise((resolve, reject) => {
         let worker;
@@ -69,7 +69,7 @@ function isolatedRequest(ctx, action, payload, signal, onProgress) {
             };
             signal.addEventListener('abort', abort, { once: true });
             const headers = Array.from(new Headers(ctx.getRequestHeaders()));
-            worker.postMessage({ action, headers, payload });
+            worker.postMessage({ action, headers, payload, includeFinish: kind === 'refinement' });
         } catch { unavailable(); }
     });
 }
@@ -115,13 +115,28 @@ export async function requestModels(ctx, connection, signal, fetchImpl) {
     }
 }
 
-export async function requestPool(ctx, messages, settings, signal, connection = {}, onProgress = () => {}) {
+function checkRefinementResult(value) {
+    const choice = value?.choices?.[0];
+    const candidate = value?.candidates?.[0];
+    const finish = String(choice?.finish_reason ?? candidate?.finishReason ?? value?.finish_reason ?? value?.finishReason ?? '').toLowerCase();
+    const block = value?.promptFeedback?.blockReason;
+    if ((block && block !== 'BLOCK_REASON_UNSPECIFIED') || ['content_filter', 'safety', 'blocklist', 'prohibited_content', 'recitation'].includes(finish)) {
+        throw new GenerationError('content-filter', '副 AI 服务未提供可用的精炼正文');
+    }
+    if (choice?.message?.refusal || choice?.delta?.refusal || value?.refusal ||
+        choice?.message?.content?.some?.(part => part?.type === 'refusal')) {
+        throw new GenerationError('refusal', '副 AI 拒绝了本次精炼');
+    }
+    return ['length', 'max_tokens'].includes(finish);
+}
+
+export async function requestPool(ctx, messages, settings, signal, connection = {}, onProgress = () => {}, kind) {
     const own = connectionConfig(connection);
     // Headers supply text through the caller's messages, never generation parameters.
     // Validate a selected native reference, but do not pass it to the host request converter.
     try { validateConnection(own); }
     catch (error) { throw new GenerationError('connection-config', '副 AI 连接配置有误', { detail: error.message }); }
-    requireHeader(settings.headerPreset);
+    if (kind !== 'refinement') requireHeader(settings.headerPreset);
     const service = own.isolatedEnvironment ? null : ctx.ChatCompletionService;
     if (!own.isolatedEnvironment && !service?.sendRequest) throw new GenerationError('unsupported-host', '此酒馆版本缺少独立请求服务，请更新 SillyTavern');
     const endpoint = apiBase(own.endpoint);
@@ -134,33 +149,35 @@ export async function requestPool(ctx, messages, settings, signal, connection = 
         const outbound = omitSampling(payload, own.excludeSampling);
         markSecondaryPayload(outbound);
         let result = own.isolatedEnvironment
-            ? await isolatedRequest(ctx, 'generate', outbound, signal, onProgress)
+            ? await isolatedRequest(ctx, 'generate', outbound, signal, onProgress, kind)
             : await service.sendRequest(outbound, true, signal);
         // Both hosts expose a stream factory yielding cumulative text, not deltas.
         if (typeof result === 'function') result = result();
         if (result?.[Symbol.asyncIterator]) {
-            let text = '';
+            let text = '', truncated = false;
             for await (const frame of result) {
                 signal.throwIfAborted();
                 if (frame?.error) throw Object.assign(new Error(frame.error.message || '流式接口返回错误'), { status: frame.status ?? frame.error.code });
+                if (kind === 'refinement') truncated = checkRefinementResult(frame) || truncated;
                 if (typeof frame?.text === 'string') text = frame.text;
                 else if (typeof frame?.choices?.[0]?.delta?.content === 'string') text += frame.choices[0].delta.content;
                 onProgress(text.length);
             }
             signal.throwIfAborted();
-            return text;
+            return truncated ? { content: text, truncated } : text;
         }
         if (result?.error) {
             const error = new Error(result.error.message || String(result.error));
             error.status = result.status ?? result.error.status ?? result.error.code;
             throw error;
         }
+        const truncated = kind === 'refinement' && checkRefinementResult(result);
         // Hosts may return an extracted message, an OpenAI response, or plain text.
         const content = typeof result === 'string' ? result
             : result?.content ?? result?.choices?.[0]?.message?.content ?? result?.choices?.[0]?.text;
-        if (!Array.isArray(content)) return content;
-        return content.map(part => typeof part === 'string' ? part
+        const text = !Array.isArray(content) ? content : content.map(part => typeof part === 'string' ? part
             : ['text', 'output_text'].includes(part?.type) ? part.text : '').join('');
+        return truncated ? { content: text, truncated } : text;
     }
     catch (e) {
         if (e instanceof GenerationError) throw e;

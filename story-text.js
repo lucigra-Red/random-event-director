@@ -2,6 +2,63 @@
 const pending = new WeakMap();
 const name = /^[\p{L}_][\p{L}\p{N}_-]{0,47}$/u;
 const narrative = /^(content|story_scene|now_plot|story|maintext|正文|剧情|parallel_line|locator|scene_time)$/i;
+const reasoning = new Set('think thinking thought reasoning analysis acg_think chain_of_thought 思考 思维链 推理过程'.split(' '));
+const auxiliary = new Set('updatevariable jsonpatch variables stat_data delta_data mvu statusplaceholderimpl status statusbar option options choices advice tool_call tool_calls function_call summary memory_log customfunction worldcustomfunction 状态栏 变量更新'.split(' '));
+
+function dropBlocks(text, names, recoverReasoning = false) {
+    const tags = /<!--[\s\S]*?(?:-->|$)|<(\/?)([\p{L}_][\p{L}\p{N}_-]*)(?:\s[^<>]*?)?\s*(\/?)>/gu;
+    let start = 0, kept = [], stack = [];
+    for (const match of text.matchAll(tags)) {
+        if (!match[2]) {
+            if (!stack.length) kept.push(text.slice(start, match.index));
+            start = match.index + match[0].length;
+            continue;
+        }
+        const tag = match[2].toLowerCase();
+        if (recoverReasoning && stack.length && !match[1] && narrative.test(tag)) {
+            // A closed reasoning block may itself mention a story tag.
+            if (!stack[0].recovery) stack[0].recovery = match.index;
+        }
+        if (!names.has(tag)) continue;
+        if (!match[1]) {
+            if (!stack.length) kept.push(text.slice(start, match.index));
+            if (!match[3]) stack.push({ tag, index: match.index });
+            start = match.index + match[0].length;
+        } else if (stack.at(-1)?.tag === tag) {
+            stack.pop();
+            start = match.index + match[0].length;
+        }
+    }
+    if (!stack.length) kept.push(text.slice(start));
+    else if (recoverReasoning && stack[0].recovery !== undefined) kept.push(text.slice(stack[0].recovery));
+    else if (!recoverReasoning) kept.push(text.slice(stack[0].index));
+    return kept.join('\n').trim();
+}
+
+export function stripReasoning(text) {
+    return dropBlocks(String(text || ''), reasoning, true);
+}
+
+export function cleanNarrativeText(text) {
+    return dropBlocks(stripReasoning(text), auxiliary)
+        .replace(/^ {0,3}\x60{3,}[ \t]*(?:jsonpatch|updatevariable|mvu)[ \t]*\r?\n[\s\S]*?^ {0,3}\x60{3,}[ \t]*$/gim, '\n').trim();
+}
+
+const cleanedMessages = new WeakMap();
+export function cleanedNarrative(message) {
+    const raw = String(message.mes || '');
+    const cached = cleanedMessages.get(message);
+    if (cached?.raw === raw) return cached.cleaned;
+    const cleaned = cleanNarrativeText(raw);
+    cleanedMessages.set(message, { raw, cleaned });
+    return cleaned;
+}
+
+const containsText = text => /\S/u.test(text.replace(/<\/?[\p{L}_][\p{L}\p{N}_-]*(?:\s[^<>]*?)?\s*\/?>/gu, ''));
+export function hasNarrativeContent(value) {
+    return containsText(value && typeof value === 'object' ? cleanedNarrative(value) : cleanNarrativeText(value));
+}
+
 function normalize(raw) {
     if (!['include', 'exclude'].includes(raw?.mode)) return null;
     const tags = list => Array.isArray(list) && list.length <= 24
@@ -43,28 +100,31 @@ function extract(text, rule) {
     if (!rule.include.length && !rule.exclude.length && !rule.bilingual
         && /<[\p{L}_][^<>]*>|☆‹/u.test(text)) return null;
     body = body.replace(/<!--[\s\S]*?-->/g, '').trim();
-    return body && (body.length >= 12 || body === text.trim()) ? body : null;
+    return body || null;
 }
 
 export function reading(ctx, s, learn = false) {
-    const visible = ctx.chat.filter(m => (s.includeHiddenMessages || !m.is_system) && String(m.mes || '').trim());
-    let rows = visible.slice(-s.contextMessages);
-    const eligible = m => m !== ctx.chat[0] && !m.is_user && !m.is_system;
-    const enabled = s.smartExtract !== false && !s.useMainPromptContext;
+    const window = ctx.chat.slice(1).filter(m => m && !(m.is_system && !m.is_user &&
+        (m.extra?.swipeable === false || /^(system|sillytavern(?: system)?)$/i.test(m.name || ''))) && String(m.mes || '').trim())
+        .slice(s.storyMode ? -16 : -6);
+    const rows = window.filter(m => m.is_user || hasNarrativeContent(m));
+    const eligible = m => !m.is_user;
+    const enabled = s.smartExtract !== false;
     const preset = enabled ? formatKey(ctx) : '';
     const rule = enabled && s.textRule?.preset === preset ? normalize(s.textRule) : null;
     const render = (m, text) => ({ speaker: m.name || (m.is_user ? '玩家' : '角色'), text });
-    const clean = m => rule && eligible(m) ? extract(String(m.mes), rule) : null;
+    const clean = m => rule && eligible(m) ? extract(cleanedNarrative(m), rule) : null;
     const latest = rows.findLast(eligible);
     const identify = enabled && learn && (!rule || (latest && !clean(latest)));
-    // Only the initial probe uses a shortened window. A missing or unusable
-    // extraction rule must never keep later batches on the four-message sample.
     const usable = m => eligible(m) && (m.gen_finished === undefined || m.gen_finished)
         && !(ctx.streamingProcessor && !ctx.streamingProcessor.isFinished && m === ctx.chat.at(-1));
-    if (identify && !rule && s.textSamplePreset !== preset && rows.slice(-4).some(usable)) rows = rows.slice(-4);
     const samples = identify ? rows.flatMap((m, i) => usable(m) ? [i] : []).slice(-2) : [];
-    const recent = rows.map(m => render(m, (!identify && clean(m)) || String(m.mes)));
-    return { recent, samples, preset };
+    const recent = rows.map((m, i) => render(m, (!samples.includes(i) && clean(m)) || (m.is_user ? String(m.mes) : cleanedNarrative(m))));
+        return { recent, samples, preset, raw: rows.map(m => String(m.mes)),
+        rawRecentChars: window.reduce((sum, m) => sum + String(m.mes).length, 0),
+        cleanedRecentChars: rows.reduce((sum, m) => sum + (m.is_user ? String(m.mes) : cleanedNarrative(m)).length, 0),
+        extractionMode: samples.length ? 'learning' : rule ? 'smart' : 'local',
+    };
 }
 
 export function requestReading(messages, plan) {

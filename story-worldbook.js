@@ -21,6 +21,14 @@ export function storyMaterials(entries, time) {
     const future = Math.min(...dates.filter(x => x.gap > 0).map(x => x.gap));
     return dates.filter(x => !x.gap || x.gap === past || x.gap === future).map(x => x.e);
 }
+export function sameStoryWindow(entries, before, after) {
+    if (before?.timestamp === after?.timestamp) return true;
+    if (!before || !after || before.text.slice(0, 10) !== after.text.slice(0, 10)) return false;
+    const current = new Set(storyMaterials(entries, before));
+    const next = storyMaterials(entries, after);
+    return current.size === next.length && next.every(item => current.has(item))
+        && entries.every(item => Math.sign(windowOf(item, before)) === Math.sign(windowOf(item, after)));
+}
 const compact = s => String(s || '').replace(/\s+/g, '');
 const chapter = /第([零〇一二三四五六七八九十百千万两\d]+)([卷章节部篇])/g;
 function ordinal(raw) {

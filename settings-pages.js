@@ -33,7 +33,7 @@ export function settingsPages(win, root, director) {
     const folders = [
         ['api','副 AI 与预设','link',[find('[data-role="connection-host"]'), find('[data-role="header-host"]')]],
         ['trigger','触发与推进','clock',[group('progressionMode'), group('endingMode'),find('[data-role="story-settings"]')]],
-        ['context','剧情资料','book',[group('contextMessages'),find('[data-setting="worldNotes"]').closest('details')]],
+        ['context','剧情资料','book',[find('[data-role="main-prompt-status"]').closest('section'),find('[data-setting="worldNotes"]').closest('details')]],
         ['director','导演预设','pen',[find('[data-role="preset-host"]')]],
         ['display','显示与注入','panel',[group('hideDice'), find('.red-persona-settings')]],
         ['advanced','高级设置','tune',[find('.red-advanced')]],

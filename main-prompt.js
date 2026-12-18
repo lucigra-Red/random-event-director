@@ -1,9 +1,10 @@
+import { cleanedNarrative } from './story-text.js';
 import { GenerationError } from './generation-errors.js';
 import { mainPresetFilter } from './preset-filter.js';
 
 
 // Capture text only, without request parameters, credentials, images or tool schemas.
-export function mainPromptText(payload, state, cycleKey = null, ctx = null) {
+export function mainPromptText(payload, state, cycleKey = null, ctx = null, capture = null) {
     const source = payload?.messages ?? payload?.prompt;
     const stripPreset = mainPresetFilter(ctx);
     const owned = [...new Set([state.cycles[cycleKey]?.injection, state.pendingEvent?.injection,
@@ -15,15 +16,88 @@ export function mainPromptText(payload, state, cycleKey = null, ctx = null) {
         return stripPreset(text.trim(), role);
     };
     let text;
-    if (typeof source === 'string') text = clean(source);
+    if (typeof source === 'string') {
+        text = clean(source);
+        capture?.({ rows: [{role: '', body: text}], original: source.length });
+    }
     else if (Array.isArray(source)) text = source.map(row => {
         const role = ['system', 'user', 'assistant', 'tool', 'function'].includes(row?.role) ? row.role : 'context';
         const body = typeof row?.content === 'string' ? clean(row.content, role)
             : Array.isArray(row?.content) ? row.content.filter(part => part?.type === 'text').map(part => clean(part.text, role)).filter(Boolean).join('\n') : '';
-        return body ? `[${role}]\n${body}` : '';
-    }).filter(Boolean).join('\n\n');
+        return { role, body };
+    }).filter(row => row.body);
     else return '';
+    if (Array.isArray(text)) {
+        capture?.({ rows: text, original: source.reduce((sum, row) => sum + (typeof row?.content === 'string'
+            ? row.content.length : Array.isArray(row?.content) ? row.content.reduce((n, part) => n + (part?.text?.length || 0), 0) : 0), 0) });
+        text = text.map(({role, body}) => '[' + role + ']\n' + body).join('\n\n');
+    }
     return text;
+}
+
+const normalized = text => text.trim().replace(/\r\n?/g, '\n').replace(/[^\S\n]+/gu, ' ').replace(/ *\n */g, '\n');
+export function trimPromptHistory(rows, chat, plan, { matchWholeRowsAcrossRoles = false } = {}) {
+    const index = new Map();
+    const key = (role, text) => role + '\n' + text;
+    const extracted = new Map();
+    plan.raw.forEach((raw, i) => {
+        const { speaker, text } = plan.recent[i];
+        if (!extracted.has(raw)) extracted.set(raw, new Map());
+        extracted.get(raw).set(speaker, text);
+    });
+    for (const m of chat) {
+        if (typeof m?.mes !== 'string' || !m.mes.trim()) continue;
+        const speaker = typeof m.name === 'string' && !/[\r\n]/.test(m.name) ? m.name.trim() : '';
+        const known = extracted.get(m.mes)?.get(speaker || (m.is_user ? '玩家' : '角色'));
+        const texts = new Set([m.mes, ...(m.is_user ? [] : [cleanedNarrative(m), known])].filter(Boolean));
+        for (const body of [...texts]) {
+            if (speaker) for (const colon of [':', '：']) {
+                texts.add(speaker + colon + ' ' + body.trim());
+                texts.add(speaker + colon + body.trim());
+            }
+        }
+        const role = m.is_user ? 'user' : 'assistant';
+        for (const text of texts) {
+            const lines = normalized(text).split('\n');
+            if (!lines[0]) continue;
+            const roles = lines.join('').length >= 12 ? [role, ''] : [role];
+            for (const kind of roles) {
+                const id = key(kind, lines[0]);
+                if (!index.has(id)) index.set(id, []);
+                index.get(id).push(lines);
+            }
+        }
+    }
+    const preserved = new Set();
+    let removed = 0;
+    const context = [];
+    for (const { role, body } of rows) {
+        const raw = body.split(/\r\n?|\n/), lines = raw.map(normalized), kept = [];
+        for (let i = 0; i < raw.length;) {
+            const sameRole = index.get(key(role, lines[i])) || [];
+            const candidates = matchWholeRowsAcrossRoles && i === 0 && (role === 'user' || role === 'assistant')
+                ? [...sameRole, ...(index.get(key('', lines[i])) || []).filter(candidate => candidate.length === lines.length)]
+                : sameRole;
+            const match = candidates.reduce((best, candidate) =>
+                candidate.length > (best?.length || 0) &&
+                (candidate.length === raw.length || candidate.length > 1 ||
+                    (role && (i === 0 || !lines[i - 1]) && (i + 1 === lines.length || !lines[i + 1]))) &&
+                candidate.every((line, j) => line === lines[i + j]) ? candidate : best, null);
+            if (match) {
+                removed += raw.slice(i, i + match.length).join('\n').length;
+                i += match.length;
+            } else kept.push(raw[i++]);
+        }
+        const remaining = kept.join('\n').trim();
+        if (remaining) {
+            if (role === 'user' || role === 'assistant' || !role) preserved.add(normalized(remaining));
+            context.push(role ? '[' + role + ']\n' + remaining : remaining);
+        }
+    }
+    return { text: context.join('\n\n'), removed,
+        plan: { ...plan, recent: plan.recent.filter((_, i) => !preserved.has(normalized(plan.raw[i]))),
+            samples: plan.samples.filter(i => !preserved.has(normalized(plan.raw[i])))
+                .map(i => i - plan.raw.slice(0, i).filter(text => preserved.has(normalized(text))).length) } };
 }
 
 // Both SillyTavern and Luker return after GENERATE_AFTER_DATA when dryRun is true.
@@ -42,7 +116,7 @@ export class PromptPreview {
         // Keep a reference until the host has finished running the remaining hooks.
         if (dryRun === true && this.task?.started) this.task.data = data;
     }
-    async read(ctx, state, signal) {
+    async read(ctx, state, signal, capture) {
         const metadata = ctx.chatMetadata;
         const stale = () => signal?.aborted || this.director.disposed || this.context().chatMetadata !== metadata;
         const waitingSince = Date.now();
@@ -57,7 +131,7 @@ export class PromptPreview {
         if (!['openai', 'textgenerationwebui'].includes(ctx.mainApi) || typeof ctx.generate !== 'function'
             || !ctx.eventTypes?.GENERATE_AFTER_DATA)
             throw new GenerationError('prompt-unsupported', '当前酒馆连接无法预览主提示词',
-                { detail: '请切换聊天补全或文本补全，或关闭“提示词参考”。' });
+                { detail: '自动使用近期正文时，预览中的世界书与记忆可能不可用。' });
         const task = { marker: this.director.makeId() };
         this.task = task;
         let timer;
@@ -85,14 +159,14 @@ export class PromptPreview {
                     const copy = { type: 'normal', messages: structuredClone(rows), dryRun: true };
                     await ctx.eventSource.emit(ready, copy);
                     if (this.task !== task || stale()) return '';
-                    const text = mainPromptText(copy, state, null, this.context());
+                    const text = mainPromptText(copy, state, null, this.context(), capture);
                     if (text) return text;
                 } catch {
                     if (this.task !== task || stale()) return '';
                     this.director.trace('提示词参考', 'warn', '预览副本处理失败，沿用酒馆已组装的提示词。');
                 }
             }
-            return mainPromptText(data, state, null, this.context());
+            return mainPromptText(data, state, null, this.context(), capture);
         };
         try {
             const text = await Promise.race([assemble(), stopped]);

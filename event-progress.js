@@ -1,3 +1,4 @@
+import { cleanedNarrative, hasNarrativeContent } from './story-text.js';
 import { completedStory } from './story-worldbook.js';
 
 export function activeTrack(s) {
@@ -10,6 +11,7 @@ export function prepareTrack(s, ctx, track, turns = 0) {
     track.startFloor = ctx.chat.length;
     track.nextFloor = ctx.chat.length;
     track.floors = [];
+    delete track.stoppedFloor;
     track.ending = s.endingMode;
 }
 
@@ -23,12 +25,24 @@ export function endingPrompt(track) {
         : '【当前事件进入收尾阶段】本轮自然结束当前事件，允许保留余波，不替玩家决定行动。') + '\n' + end;
 }
 
-export function validFloor(m) {
-    return m && !m.is_user && !m.is_system && m.gen_finished && String(m.mes || '').replace(/<!--[^]*?-->/g, '').trim();
+export function validFloor(m, ended = false) {
+    return m && !m.is_user && !m.is_system && (m.gen_finished || ended) && hasNarrativeContent(m);
 }
 
-export function recordFloor(track, id, message, key) {
-    if (!Number.isInteger(id) || !validFloor(message) || id < track.nextFloor || track.floors.some(row => row.key === key)) return null;
+export const MIN_PROGRESS_LENGTH = 500;
+
+export function progressLength(message) {
+    if (!message || message.is_user || message.is_system) return 0;
+    if (/^\s*<(?:!doctype html|html)\b/i.test(message.mes) &&
+        (/<title>[^<]*(?:\b[45]\d\d\b|bad gateway|gateway timeout|service unavailable)/i.test(message.mes)
+            || /cloudflare ray id/i.test(message.mes))) return 0;
+    const text = cleanedNarrative(message).replace(/<!--[\s\S]*?-->|<\/?[\p{L}_][^<>]*>/gu, '');
+    return Array.from(text.replace(/\s/gu, '')).length;
+}
+
+export function recordFloor(track, id, message, key, ended = false) {
+    if (!Number.isInteger(id) || !validFloor(message, ended) || progressLength(message) < MIN_PROGRESS_LENGTH || id < track.nextFloor ||
+        track.floors.some(row => row.id === id || row.key === key)) return null;
     track.floors.push({ id, key });
     track.nextFloor = id + 1;
     track.turns = track.baseTurns + track.floors.length;
