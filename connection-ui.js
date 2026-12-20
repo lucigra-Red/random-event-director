@@ -13,14 +13,28 @@ export function mountConnectionUI(host, director, doc) {
         <p class="red-help">拉取使用上方填写的地址和密钥。选择模型后点击保存；无需先填写模型 ID。</p>
         <p class="red-help">支持 OpenAI 兼容接口。配置保存到酒馆扩展设置，密钥不随导演或头部预设导出。</p>
       </div><label class="checkbox_label"><input type="checkbox" data-connection="nonStreaming">使用非流式请求</label>
-      <p class="red-help">默认流式接收并显示进度。接口不支持流式时可勾选，保存后生效。</p>
+      <p class="red-help">默认流式接收并显示进度。接口不支持流式时可开启。</p>
       <label class="checkbox_label"><input type="checkbox" data-connection="isolatedEnvironment">启用初月独立环境（测试）</label>
-      <p class="red-help">反复出现 JSON 格式错误时可尝试。保存后，初月仅解析酒馆预设中的常用宏，通过独立通道向酒馆后台发送副 AI 请求，减少页面脚本干扰。主聊天不受影响。</p>
+      <p class="red-generation-note">初月因不明原因更新事件池失败时，可以试试这个选项。</p>
       <label class="checkbox_label"><input type="checkbox" data-connection="excludeSampling">排除温度与采样参数（兼容模式）</label>
-      <p class="red-help">勾选后，副 AI 的事件生成和小窗讨论不发送 presence_penalty、frequency_penalty、top_p、top_k、temperature 及 reasoning_effort（推理强度），使用接口默认值。点击保存后生效。</p>
+      <p class="red-help">勾选后，副 AI 的事件生成和小窗讨论不发送 presence_penalty、frequency_penalty、top_p、top_k、temperature 及 reasoning_effort（推理强度），使用接口默认值。</p>
       <button type="button" class="menu_button" data-connection-action="save">保存副 AI 配置</button>
       <p data-connection-role="notice" aria-live="polite"></p></div></details>`;
-    const root = host.querySelector('.red-connection'), field = key => root.querySelector(`[data-connection="${key}"]`);
+    const root = host.querySelector('.red-connection'), fields = new Map(Array.from(root.querySelectorAll('[data-connection]'), el => [el.dataset.connection, el]));
+    const field = key => fields.get(key);
+    const preferences = ['nonStreaming','isolatedEnvironment','excludeSampling'].map(field);
+    function savePreference(event) {
+        const control = event.target, key = control.dataset.connection;
+        const saved = director.connection.read();
+        try {
+            director.applyConnection({ ...saved, [key]: control.checked });
+            control.closest('details').querySelector('[role="status"]').textContent = '';
+        } catch (error) {
+            control.checked = !!saved[key];
+            control.closest('details').querySelector('[role="status"]').textContent = error.message;
+        }
+    }
+    for (const control of preferences) control.addEventListener('change', savePreference);
     const modelList = root.querySelector('[data-connection-role="models"]'), modelButton = root.querySelector('[data-connection-action="models"]');
     const notice = root.querySelector('[data-connection-role="notice"]');
     let fingerprint = '', disposed = false, modelRequest = null, modelSource = '';
@@ -48,7 +62,10 @@ export function mountConnectionUI(host, director, doc) {
         const serial = JSON.stringify(config);
         if (serial !== fingerprint) {
             const previous = source();
-            for (const key of ['endpoint', 'apiKey', 'model']) field(key).value = config[key];
+            const previousSaved = fingerprint && JSON.parse(fingerprint);
+            for (const key of ['endpoint', 'apiKey', 'model']) {
+                if (!previousSaved || config[key] !== previousSaved[key]) field(key).value = config[key];
+            }
             field('excludeSampling').checked = config.excludeSampling === true;
             field('nonStreaming').checked = !!config.nonStreaming;
             field('isolatedEnvironment').checked = !!config.isolatedEnvironment;
@@ -56,6 +73,7 @@ export function mountConnectionUI(host, director, doc) {
             fingerprint = serial;
         }
         for (const control of root.querySelectorAll('input,select,button')) control.disabled = director.busy || !director.connection;
+        for (const control of preferences) control.disabled = director.busy || !director.connection;
         guideUser();
         modelButton.disabled ||= !!modelRequest || missingConnectionField(draft()) === 'endpoint';
         modelList.disabled ||= modelList.options.length <= 1;

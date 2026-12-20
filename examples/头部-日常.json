@@ -1,0 +1,19 @@
+{
+  "type": "random-event-director-header",
+  "version": 1,
+  "preset": {
+    "id": "example-header-daily",
+    "name": "日常头部",
+    "messages": [
+      {
+        "role": "system",
+        "content": "保持 {{char}} 的人物设定和当前世界观，优先自然、轻松的日常互动，给 {{user}} 留出选择空间。"
+      }
+    ],
+    "generation": {
+      "temperature": 0.6,
+      "top_p": 0.9,
+      "max_tokens": 2200
+    }
+  }
+}

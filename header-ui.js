@@ -72,7 +72,7 @@ export function mountHeaderUI(host, director, context) {
         select.disabled = !state || director.busy || !!controller || !!selection;
         field('snapshot').textContent = selection ? '正在读取预设…' : copy ? '已保存副本 · ' + copy.entries.length + ' 个有效条目'
             : selected ? '首次使用时将保存这份预设的副本。' : '请选择与副 AI 模型匹配的预设。';
-        adapt.disabled = !controller && (!selected || !state || !!selection || director.busy || !!director.fill || !!director.discussion?.guideTask || !!director.discussion?.chatTask);
+        adapt.disabled = !controller && (!selected || !state || !!selection || director.busy || !!director.fill || !!director.discussion?.chatTask);
         adapt.textContent = controller ? '停止适配' : retry ? '重新适配' : '智能适配预设';
         field('manual').disabled = !!controller || adapt.disabled;
         field('manual').textContent = retry ? '切换手动适配' : copy?.adaptation ? '手动调整' : '手动适配';

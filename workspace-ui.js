@@ -32,7 +32,7 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
       <nav class="red-tabs" aria-label="导演系统页面"><button type="button" data-view="chat" aria-pressed="true">剧情讨论</button><button type="button" data-view="events" aria-pressed="false">随机事件</button><button type="button" data-view="pool" aria-pressed="false">事件池</button><button type="button" data-view="settings" aria-pressed="false">设置</button><button type="button" data-view="logs" aria-pressed="false">诊断日志</button></nav><div class="red-owner" data-window-role="owner"></div>
       <div class="red-chat-view" data-page="chat"><div class="red-persona-chatbar"><small data-window-role="persona-hint"></small><label>聊天人设 <select data-window-role="persona" aria-label="小窗聊天人设"></select></label></div><div class="red-guide-status" data-window-role="guide-status"></div>
         <div class="red-transcript" data-window-role="messages" role="log" aria-label="导演讨论记录" aria-live="polite"></div>
-        <div class="red-proposal" data-window-role="proposal" hidden><div class="red-summary-card"><strong><span aria-hidden="true">✧</span> 本次方向总结</strong><p data-window-role="summary"></p></div><div class="red-window-actions"><button type="button" data-window="accept">应用到下一次事件</button><button type="button" data-window="reject">不应用</button></div><small>下一次成功回复后会更新这份总结。</small></div>
+        <div class="red-proposal" data-window-role="proposal" hidden><div class="red-summary-card"><header class="red-brief-header"><strong>本次剧情构想</strong><button type="button" data-window="edit-brief" aria-label="编辑剧情构想">✎</button></header><p data-window-role="summary" class="red-brief-text"></p><button type="button" data-window="expand-brief" hidden>展开全文</button><div data-window-role="brief-editor" hidden><textarea rows="6" aria-label="剧情构想"></textarea><div class="red-window-actions"><button type="button" data-window="save-brief">保存</button><button type="button" data-window="cancel-brief">取消编辑</button></div></div></div><div class="red-window-actions"><button type="button" data-window="accept">确认应用</button><button type="button" data-window="reject">不应用</button></div></div>
         <div class="red-discussion-notice"><p class="red-window-notice" data-window-role="notice" role="status"></p><button type="button" data-window="retry-chat" aria-label="重试回复" title="重试回复" hidden><span aria-hidden="true">↻</span></button></div>
         <div class="red-composer"><textarea rows="2" maxlength="4000" aria-label="导演讨论输入" placeholder="说说你想要的方向…\nEnter 发送，Shift+Enter 换行"></textarea><button type="button" data-window="send" aria-label="发送导演讨论">发送</button><button type="button" data-window="stop" hidden>停止</button></div>
         <footer class="red-chat-footer"><button type="button" data-window="clear">清空讨论记录</button><small>仅当前聊天 · 确认后只影响一次事件</small></footer>
@@ -49,7 +49,7 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
           <details data-window-role="event-reveal" hidden><summary>查看事件内容</summary><p data-window-role="event-content"></p></details>
           <button type="button" data-window="confirm-event" hidden>确认并推进</button>
         </article>
-        <aside class="red-major-status" data-major-card hidden><small>重大事件</small><strong data-major-role="title"></strong><span data-major-role="turns"></span><button type="button" data-window="end-major">结束重大事件</button></aside>
+        <aside class="red-major-status" data-major-card hidden><small>事件进度</small><strong data-major-role="title"></strong><span data-major-role="turns"></span><button type="button" data-window="end-major">结束当前事件</button></aside>
         <p class="red-event-notice" data-window-role="event-notice" role="status"></p>
         <div class="red-event-actions">
           <button type="button" data-window="reroll">点击投掷</button>
@@ -154,6 +154,54 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
     window.querySelector('[data-page="settings"]').insertBefore(personaSettings, settings);
     const updateUI = mountUpdateUI(window, entry, context, doc);
     const directory = settingsPages(window, settings, director);
+    const appearanceKey = 'random_event_director_appearance';
+    const replacement = doc.createElement('dialog');
+    replacement.className = 'red-replace-event';
+    replacement.setAttribute('aria-labelledby', 'red-replace-heading');
+    replacement.innerHTML = `<form method="dialog">
+        <h3 id="red-replace-heading">重新选择命运？</h3>
+        <p></p>
+        <div><button value="keep" autofocus>继续当前事件</button><button value="replace">重新投掷</button></div>
+    </form>`;
+    doc.body.append(replacement);
+    director.confirmReplacement = (title, applyingBrief) => new Promise(resolve => {
+        replacement.querySelector('p').textContent = applyingBrief
+            ? `「${title}」正在进行。是否结束当前${director.state()?.progression ? '命轨路线' : '事件'}，按本次剧情构想更新事件池并抽取新事件？`
+            : '「' + title + '」正在进行。是否取消当前事件，重新生成事件池并投掷新事件？';
+        replacement.querySelector('[value="replace"]').textContent = applyingBrief ? '替换并抽取' : '重新投掷';
+        replacement.returnValue = 'keep';
+        replacement.addEventListener('close', () => resolve(replacement.returnValue === 'replace'), { once: true });
+        replacement.showModal();
+    });
+    const surfaces = [window, eventWindow, diceDock, storyCue, tracker, replacement, storyIntro];
+    function applyAppearance(state) {
+        const appearance = context().extensionSettings?.[appearanceKey] === 'simple' ? 'simple' : 'classic';
+        const theme = state?.storyMode ? 'dusk' : state?.visualPlay || 'calm';
+        for (const surface of surfaces) {
+            if (surface.dataset.playTheme !== theme) {
+                if (surface.dataset.playTheme && !surface.hidden && !reducedMotion.matches && appearance === 'classic'
+                    && (surface === window || surface === eventWindow)) {
+                    const layer = doc.createElement('div');
+                    layer.className = 'red-scenery-fade';
+                    layer.style.background = doc.defaultView.getComputedStyle(surface).background;
+                    surface.prepend(layer);
+                    const fade = layer.animate([{opacity:1},{opacity:0}], { duration:500, easing:'ease-out' });
+                    fade.onfinish = fade.oncancel = () => layer.remove();
+                }
+                surface.dataset.playTheme = theme;
+            }
+            if (surface.dataset.appearance !== appearance) surface.dataset.appearance = appearance;
+        }
+        for (const button of settings.querySelectorAll('button[data-appearance]')) {
+            button.setAttribute('aria-pressed', String(button.dataset.appearance === appearance));
+        }
+    }
+    // The switch itself is the hit target. Keep the wrapping label for its accessible name.
+    function switchClick(event) {
+        const label = event.target.closest('label');
+        if (label && event.target !== label.control && label.control?.type === 'checkbox') event.preventDefault();
+    }
+    for (const surface of [window, eventWindow]) surface.addEventListener('click', switchClick);
     settings.after(window.querySelector('.red-update-settings'));
     foldSettingsHelp(window.querySelector('[data-page="settings"]'));
     for (const select of [get('persona'), get('default-persona')]) for (const persona of PERSONAS) {
@@ -193,7 +241,52 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         return cancel;
     });
     const compactViewport = doc.defaultView.matchMedia('(max-width: 600px), (pointer: coarse)');
-    const reducedMotion = doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)');
+    const systemMotion = doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)');
+    const reducedMotion = { get matches() { return systemMotion.matches || window.dataset.appearance === 'simple'; } };
+    const offer = doc.createElement('aside');
+    offer.className = 'red-start-offer';
+    offer.hidden = true;
+    offer.innerHTML = '<strong>☾ 是否开启随机事件？</strong><div><button type="button">暂不开启</button><button type="button" data-accept>开启</button></div>';
+    diceDock.append(offer);
+    let offerTimer, offerOwner, idleTimer, lastRoll;
+    function dismissOffer(animate = false) {
+        clearTimeout(offerTimer);
+        offerOwner = null;
+        if (animate && !offer.hidden && !reducedMotion.matches && offer.animate) {
+            const fade = offer.animate([{ opacity:1 }, { opacity:0, transform:'translateY(6px) scale(.96)' }], { duration:190 });
+            fade.onfinish = () => { if (!offerOwner) offer.hidden = true; };
+        } else offer.hidden = true;
+    }
+    function positionOffer() {
+        if (offer.hidden) return;
+        const bounds = diceDock.getBoundingClientRect(), vp = visibleViewport(doc.defaultView);
+        offer.style.maxWidth = Math.max(0, vp.width - 16) + 'px';
+        const half = offer.offsetWidth / 2;
+        const x = Math.max(vp.left + 8 + half, Math.min(bounds.left + bounds.width / 2, vp.left + vp.width - half - 8));
+        offer.style.left = (x - bounds.left - half) + 'px';
+        offer.classList.toggle('below', bounds.top - vp.top < offer.offsetHeight + 12);
+    }
+    function updateOffer(state) {
+        if (offerOwner && (state?.owner !== offerOwner || state.enabled || diceDock.hidden || !window.hidden || !eventWindow.hidden)) dismissOffer();
+        if (!state?.offerEvents || state.enabled || diceDock.hidden || !window.hidden || !eventWindow.hidden) return;
+        state.offerEvents = false;
+        offerOwner = state.owner;
+        offer.hidden = false;
+        positionOffer();
+        offerTimer = setTimeout(dismissOffer, 12000);
+        director.save(context(), state);
+    }
+    offer.onclick = event => {
+        if (!event.target.closest('button')) return;
+        if (event.target.hasAttribute('data-accept') && offerOwner === director.state()?.owner) setEvents(true);
+        else dismissOffer(true);
+    };
+    function wakeDice() {
+        clearTimeout(idleTimer);
+        diceDock.classList.add('is-awake');
+        idleTimer = setTimeout(() => diceDock.classList.remove('is-awake'), 3000);
+    }
+    for (const type of ['pointerdown','pointerup','pointerleave','pointercancel']) floatingDie.addEventListener(type, wakeDice);
     const miniCanvas = floatingDie.querySelector('canvas');
     const dice = createDice(miniCanvas, button('roll').querySelector('canvas'), reducedMotion);
     function restoreDice() {
@@ -295,9 +388,21 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         cancelCue = null;
         cueEvent = null;
     }
+    let trackerAnchor;
+    function rememberTracker(rect) {
+        const viewport = visibleViewport(doc.defaultView);
+        const right = rect.left + rect.width / 2 > viewport.left + viewport.width / 2;
+        trackerAnchor = { right, x: right ? rect.right : rect.left, y: rect.top };
+    }
+    function positionTracker() {
+        if (tracker.hidden || !trackerAnchor) return;
+        const { right, x, y } = trackerAnchor;
+        placeWidget(tracker, { left: right ? x - tracker.getBoundingClientRect().width : x, top: y });
+    }
     function reflow() {
-        if (tracker.style.left) placeWidget(tracker);
+        positionTracker();
         for (const widget of [window, diceDock]) placeWidget(widget);
+        positionOffer();
         placeWidget(eventWindow, undefined, { constrain: constrainEventWindow() });
     }
     function setSize(size, persist = false) {
@@ -357,16 +462,16 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
             top: beside ? rect.top : viewport.top + 8 } : undefined);
     }
     let candidatePage = 0;
+    let briefKey, editingBrief = false, expandedBrief = false;
     function renderPool(state) {
         const pending = state?.pendingEvent?.event;
         const active = pending || state?.storyEpisode?.event || state?.majorEvent?.event
             || (state?.progression?.started && !state.progression.awaitingNext ? state.progression.event : null);
         const candidates = state?.eventPool || [];
-        const guided = (state?.discussion?.guide?.pool || []).filter(e => e.id !== pending?.id);
-        const key = JSON.stringify([state?.owner, state?.storyMode, !!pending, active, candidates, guided]);
+        const key = JSON.stringify([state?.owner, state?.storyMode, !!pending, active, candidates]);
         if (key === poolKey) return;
         poolKey = key; candidatePage = 0;
-        const list = get('pool-list'), all = [...guided, ...candidates];
+        const list = get('pool-list'), all = candidates;
         get('pool-count').textContent = (state?.storyMode ? '剧情候选' : '剩余候选') + ' · ' + all.length;
         const el = (tag, value, cls) => {
             const node = doc.createElement(tag);
@@ -391,9 +496,8 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
             const first = candidatePage * 4;
             for (const [i, event] of all.slice(first, first + 4).entries()) {
                 const detail = el('details'), summary = el('summary');
-                const kind = first + i < guided.length ? '本次方向' : state.storyMode ? '长篇' :
-                    event.severity === 'major' ? '重大' : event.duration > 1 ? event.duration + ' 回合' : '瞬时';
-                summary.append(el('i', String(first + i + 1).padStart(2,'0')), el('span', event.title), el('small', kind));
+                summary.append(el('i', String(first + i + 1).padStart(2,'0')), el('span', event.title));
+                if (first + i < guided.length) summary.append(el('small', '本次方向'));
                 detail.append(summary, el('p', sceneDetail(event))); rows.append(detail);
             }
             list.append(rows);
@@ -415,7 +519,9 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         director.syncDoupoMode();
         const state = director.state(), disc = state?.discussion, currentOwner = state?.owner || null;
         const sameChat = owner === currentOwner;
+        if (!sameChat && replacement.open) replacement.close('keep');
         const storyActive = Boolean(director.settingsState()?.storyMode);
+        applyAppearance(state || director.settingsState());
         directory.refresh(state || director.settingsState());
         const inDoupo = linked(context(),state);
         const storyLabel = inDoupo ? '斗破剧情' : '黄昏剧情';
@@ -458,12 +564,14 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         const guideStatus = get('guide-status'); guideStatus.replaceChildren();
         if (disc?.guide) {
             const text = doc.createElement('span');
-            const guidePreparing = director.discussion?.guideTask || director.fill?.guideId === disc.guide.id;
-            const guideReady = disc.guide.pool.length || state.pendingEvent?.guideId === disc.guide.id;
-            const deferred = !storyActive && !guideReady && (state.diceMode === 'instant' || state.progression?.started && !state.progression.awaitingNext);
-            text.textContent = guidePreparing ? '正在准备本次方向…' : deferred
-                ? (state.diceMode === 'instant' ? '已确认 · 下次即时投掷时使用' : '已确认 · 下一阶段生成时使用')
-                : (guideReady ? '等待下一次事件 · 仅生效一次' : '本次方向尚未准备好');
+            const guidePreparing = director.fill?.guideId === disc.guide.id;
+            const drawn = state.pendingEvent?.guideId === disc.guide.id;
+            const guideReady = drawn || (state.stagePoolGuideId === disc.guide.id || state.storyPoolGuideId === disc.guide.id) && state.eventPool.length;
+            const deferred = !storyActive && !guideReady && state.progression?.started && !state.progression.awaitingNext;
+            text.textContent = guidePreparing ? '正在更新事件池…'
+                : drawn ? `已抽取「${state.pendingEvent.event.title}」· ${state.pendingEvent.confirmed ? '等待主聊天回复' : '请确认并推进'}`
+                : deferred ? '已确认 · 下一阶段生成时使用'
+                : guideReady ? '事件池已更新 · 等待投掷' : '剧情构想已保存 · 尚未抽取事件';
             const cancel = doc.createElement('button'); cancel.type = 'button'; cancel.dataset.window = 'cancel-guide'; cancel.textContent = '取消方向'; cancel.disabled = director.busy;
             guideStatus.append(text, cancel);
             const summary = doc.createElement('p'); summary.textContent = disc.guide.summary; guideStatus.append(summary);
@@ -472,8 +580,21 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
             if (!state.enabled) { const hint = doc.createElement('small'); hint.textContent = '请在设置中开启本聊天的随机事件导演。'; guideStatus.append(hint); }
         } else guideStatus.textContent = disc?.lastUsed ? '上次方向已使用并清空 · 新事件按普通设置生成' : (disc?.proposal ? '总结尚未应用' : '自由讨论 · 当前没有待用方向');
         get('proposal').hidden = !disc?.proposal || !!director.discussion?.chatTask;
-        get('proposal').querySelector('strong').lastChild.textContent = disc?.proposal?.messageId === disc?.messages.at(-1)?.id && !disc?.retryMessageId ? ' 本次方向总结' : ' 上次方向总结（本次未生成新总结）'; get('summary').textContent = disc?.proposal?.summary || '';
-        button('accept').disabled = director.busy;
+        const proposalKey = JSON.stringify([currentOwner, disc?.proposal?.id]);
+        if (briefKey !== proposalKey) {
+            briefKey = proposalKey; editingBrief = false; expandedBrief = false;
+        }
+        const briefEditor = get('brief-editor');
+        const summary = get('summary');
+        get('proposal').classList.toggle('red-brief-open', editingBrief || expandedBrief);
+        summary.textContent = disc?.proposal?.summary || '';
+        summary.hidden = editingBrief;
+        summary.classList.toggle('red-brief-collapsed', !expandedBrief);
+        briefEditor.hidden = !editingBrief;
+        button('edit-brief').hidden = editingBrief;
+        button('expand-brief').hidden = editingBrief || summary.textContent.length < 240;
+        button('expand-brief').textContent = expandedBrief ? '收起' : '展开全文';
+        button('accept').disabled = editingBrief || director.busy;
         const running = Boolean(director.discussion?.chatTask);
         button('send').disabled = !state || running; button('send').hidden = running; button('stop').hidden = !running;
         button('retry-chat').hidden = !director.discussion?.canRetry(disc);
@@ -488,18 +609,18 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         mini('dice-mode').dataset.mode = diceMode;
         mini('dice-mode').hidden = storyActive;
         mini('dice-mode').setAttribute('aria-label', `切换投掷方式，当前${diceMode === 'instant' ? '即时投掷' : '常规投掷'}`);
-        mini('dice-mode').disabled = !state || director.busy || Boolean(director.fill || director.discussion?.guideTask || state.majorEvent || state.progression);
-        get('event-count').textContent = state ? `${state.eventPool.length} / ${state.targetCount}` : '—';
+        mini('dice-mode').disabled = !state || director.busy || Boolean(director.fill || state.majorEvent || state.progression);
+        get('event-count').textContent = state ? `${state.eventPool.length} / ${disc?.guide ? 3 : state.targetCount}` : '—';
         get('event-trigger-label').textContent = state?.diceMode === 'instant' ? '即时情境' : state?.progressionMode ? '事件推进' : state?.fixedRoundEnabled ? '固定回合触发' : '触发概率';
-        get('event-probability').textContent = state ? (state.diceMode === 'instant' ? '手动 · 一次' : state.progressionMode ? `每段 ${state.stageTurns} 回合` : state.fixedRoundEnabled ? `每 ${state.fixedRoundInterval} 回合` : `${state.triggerProbability}%`) : '—';
-        if (eventTask && (eventTask.owner !== currentOwner || eventTask.signal?.aborted && !director.fill && !director.discussion?.guideTask)) {
+        get('event-probability').textContent = state ? (state.diceMode === 'instant' ? '手动 · 一次' : state.progressionMode ? `共 ${state.progressionCycles} 个后续` : state.fixedRoundEnabled ? `每 ${state.fixedRoundInterval} 回合` : `${state.triggerProbability}%`) : '—';
+        if (eventTask && (eventTask.owner !== currentOwner || eventTask.signal?.aborted && !director.fill)) {
             eventTask = null; eventNotice = '';
         }
         const actionRunning = Boolean(eventTask);
-        const preparing = Boolean(director.fill || director.discussion?.guideTask);
+        const preparing = Boolean(director.fill);
         for (const cancel of cancelButtons) cancel.hidden = !preparing;
-        window.querySelector('.red-pool-view .red-help').textContent = storyActive
-            ? '更新成功后替换候选，保留当前剧情和已展开回合。'
+        window.querySelector('.red-pool-view .red-help').textContent = director.runningEvent(state)
+            ? '更新前会请你确认。确认后结束当前事件，从新事件池重新投掷。'
             : '更新成功后替换候选，保留已抽取事件。';
         const failure = state?.refillStopped ? state.generationFailure : null;
         const failed = Boolean(failure && !preparing && !actionRunning);
@@ -525,9 +646,11 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         // The die always remains draggable and can reopen the current event, even while a request is busy.
         button('roll').disabled = false; floatingDie.disabled = false;
         button('prepare-pool').disabled = !state?.enabled || director.busy || preparing || actionRunning;
-        button('reroll').disabled = !state || director.busy || (preparing && !(state.majorEvent && !state.majorEvent.started && !director.discussion?.guideTask)) || actionRunning;
+        button('reroll').disabled = !state || director.busy || (preparing && !(state.majorEvent && !state.majorEvent.started)) || actionRunning;
         button('regenerate-pool').disabled = !state?.enabled || director.busy || preparing || actionRunning;
-        const poolSize = state?.discussion?.guide?.pool?.length || state?.eventPool?.length || state?.targetCount;
+        const poolSize = state?.eventPool?.length || (disc?.guide ? 3 : state?.targetCount);
+        if (current?.id && sameChat && lastRoll !== current.id) wakeDice();
+        lastRoll = current?.id;
         dice.update(currentOwner, storyActive, poolSize, current);
         const result = current?.rollNumber ? 'D' + current.rollFaces + ' · ' + current.rollNumber : '';
         get('dice-label').textContent = result || '投掷设置';
@@ -543,13 +666,14 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
             if (miniCanvas.isConnected) dice.redraw();
             else restoreDice();
         }
+        updateOffer(state);
         const major = state?.progression || state?.majorEvent;
         const episode = storyActive ? state?.storyEpisode : null;
         const track = episode || major;
         const item = track?.event || (!needsConfirmation && pending);
         const ordinary = state?.majorEvent?.ordinary;
         const kind = episode ? (inDoupo ? 'doupo' : 'story') : state?.progression ? 'chain' : major && !ordinary ? 'major' : 'normal';
-        const label = episode ? storyLabel : state?.progression ? '事件推进' : ordinary ? '普通事件' : major ? '重大事件' : '随机事件';
+        const label = episode ? storyLabel : state?.progression ? '事件推进' : track ? '事件进度' : '随机事件';
         const stage = state?.progression;
         const fraction = stage?.awaitingNext ? '待续' : stage?.stageIndex === 0 && !item?.danger ? '起始' : track
             ? (track.ending === 'smart' && track.turns >= track.duration ? track.turns + ' 回合' : track.turns + '/' + track.duration)
@@ -585,6 +709,7 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         tracker.hidden = flash || !visible || !storyCue.hidden;
         tracker.dataset.kind = kind;
         tracker.classList.toggle('is-detail', showDetails);
+        tracker.classList.toggle('is-compact', !expanded);
         dockStatusCard.hidden = !expanded;
         storyProgressButton.hidden = flash || !visible || expanded;
         if (!tracker.hidden) {
@@ -595,7 +720,7 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
                 if (!tracker.isConnected) doc.body.append(tracker);
             }
             if (restored || wasTrackerHidden) {
-                if (tracker.style.left) placeWidget(tracker);
+                positionTracker();
                 if (restored) director.trace('事件追踪栏', 'info', '已恢复追踪栏。', { turns: track?.turns }, currentOwner, '');
             }
         }
@@ -621,7 +746,7 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         trackHead.setAttribute('aria-expanded', String(showDetails));
         trackEnd.hidden = !track || !showDetails;
         trackEnd.disabled = director.busy || actionRunning;
-        trackEnd.textContent = episode ? '结束当前剧情' : stage ? '结束事件推进' : ordinary ? '结束当前事件' : '结束重大事件';
+        trackEnd.textContent = episode ? '结束当前剧情' : stage ? '结束事件推进' : '结束当前事件';
         const panel = window.querySelector('[data-major-card]');
         panel.hidden = !track;
         panel.querySelector('small').textContent = label + stageText;
@@ -650,11 +775,10 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         retry.disabled = !state?.enabled || director.busy || preparing || actionRunning;
         const rollMini = eventWindow.querySelector('[data-mini-action="roll"]');
         rollMini.textContent = '点击投掷';
-        if (state?.majorEvent) {
+        if (state?.majorEvent && !state.majorEvent.started && !disc?.guide) {
             button('prepare-pool').disabled = button('regenerate-pool').disabled = true;
-            if (state.majorEvent.started) button('reroll').disabled = true;
         }
-        rollMini.disabled = state?.majorEvent?.started || !state?.enabled || (pending ? button('reroll').disabled
+        rollMini.disabled = !state?.enabled || (pending ? button('reroll').disabled
             : director.busy || preparing || actionRunning || Boolean(failure));
         retry.textContent = preparing || actionRunning ? '正在重试…' : failure?.action || '重新生成';
         if (storyActive) {
@@ -682,8 +806,8 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         }
         if (track && !episode && !failed && !preparing && !actionRunning) mini('hint').textContent = label + stageText + ' · ' + fraction + '　' + mini('hint').textContent;
         button('reroll').disabled = failed ? retry.disabled : rollMini.disabled;
-        button('reroll').textContent = failed ? retry.textContent : pending || episode || state?.progression?.started && !state.progression.awaitingNext ? '重新投掷' : '点击投掷';
-        if (state?.enabled && (director.fill?.waitingPrompt || director.discussion?.guideTask?.waitingPrompt)) {
+        button('reroll').textContent = failed ? retry.textContent : pending || director.runningEvent(state) ? '重新投掷' : '点击投掷';
+        if (state?.enabled && (director.fill?.waitingPrompt)) {
             const title = '正在等待酒馆组装提示词…';
             const hint = '记忆插件或其他扩展可能正在处理请求，请稍候。';
             mini('title').textContent = title;
@@ -708,24 +832,27 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
             refresh(); return;
         }
         const cancellingMajor = action === 'end-major' || (action === 'reroll' && state?.majorEvent && !state.majorEvent.started);
-        if (!state || (!state.enabled && !cancellingMajor) || eventTask || director.busy || (!cancellingMajor && (director.fill || director.discussion?.guideTask)) || (action === 'roll' && (state.pendingEvent || (state.refillStopped && state.generationFailure)))) return;
+        if (!state || (!state.enabled && !cancellingMajor) || eventTask || director.busy || (!cancellingMajor && (director.fill)) || (action === 'roll' && (state.pendingEvent || (state.refillStopped && state.generationFailure)))) return;
         const token = { action, owner: currentOwner }; eventTask = token;
         try {
-            eventNotice = action === 'roll' ? '正在投掷并准备事件…' : '正在更新事件池…';
+            const replacing = action !== 'end-major' && director.runningEvent(state);
+            eventNotice = replacing ? '' : action === 'roll' ? '正在投掷并准备事件…' : '正在更新事件池…';
             const task = director.perform(action);
-            token.signal = (director.fill || director.discussion?.guideTask)?.controller.signal;
+            token.signal = (director.fill)?.controller.signal;
             refresh();
             const done = await task;
             if (disposed || eventTask !== token || director.state()?.owner !== currentOwner) return;
+            if (done === null) return;
             refresh();
             const current = director.state();
             if (!done && current?.pendingEvent && !current.refillStopped && !current.error) {
                 eventNotice = '暂无可替换的候选，已保留当前事件。'; return;
             }
-            eventNotice = action === 'end-major' && done ? (current?.storyMode ? '当前剧情已结束，等待你再次投掷。' : '当前事件线已结束，恢复普通事件池。') : done ? (['prepare-pool', 'regenerate-pool'].includes(action)
+            eventNotice = replacing && done ? (current.pendingEvent?.confirmed === false ? '已投掷新事件，确认后开始推进。' : '新事件将在下一次回复时生效。')
+                : action === 'end-major' && done ? (current?.storyMode ? '当前剧情已结束，等待你再次投掷。' : '当前事件线已结束，恢复普通事件池。') : done ? (['prepare-pool', 'regenerate-pool'].includes(action)
                     ? '事件池已更新，等待故事的下一幕。' : '')
                     : current?.poolGenerated && !current.eventPool.length && !current.discussion.guide && !current.refillStopped
-                        ? '事件池已用完，请等待更新回合，或手动更新事件池。' : '本次未启用新事件，请检查连接或稍后重试。';
+                        ? '本轮没有剩余候选，可以手动更新事件池。' : '本次未启用新事件，请检查连接或稍后重试。';
         } catch (e) { if (!disposed && eventTask === token && director.state()?.owner === currentOwner) eventNotice = e.message; }
         finally { if (eventTask === token) eventTask = null; if (!disposed) refresh(); }
     }
@@ -738,6 +865,12 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
     }
     function click(event) {
         const target = event.target.closest('button'); if (!target) return;
+        if (target.matches('button[data-appearance]')) {
+            const ctx = context();
+            ctx.extensionSettings[appearanceKey] = target.dataset.appearance;
+            ctx.saveSettingsDebounced?.();
+            refresh(); return;
+        }
         if (target.dataset.size) { try { setSize(target.dataset.size, true); } catch (e) { notice = e.message; refresh(); } return; }
         if (target.dataset.view) {
             if (target.dataset.view !== 'logs' && !tour.ready()) { tour.start(); return; }
@@ -763,7 +896,26 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
                 void director.discussion.send('', { retry: true }).catch(e => { notice = e.message; refresh(); });
             }
             else if (action === 'stop') director.discussion.stop();
-            else if (action === 'accept') director.discussion.accept(proposal?.id);
+            else if (action === 'accept' && !editingBrief) Promise.resolve(director.discussion.accept(proposal?.id))
+                .catch(error => { notice = error.message; refresh(); });
+            else if (action === 'edit-brief' && proposal) {
+                editingBrief = true;
+                const editor = get('brief-editor').querySelector('textarea');
+                editor.value = proposal.summary;
+                refresh();
+                editor.focus();
+            } else if (action === 'expand-brief') expandedBrief = !expandedBrief;
+            else if (action === 'cancel-brief') editingBrief = false;
+            else if (action === 'save-brief' && editingBrief && proposal) {
+                const value = get('brief-editor').querySelector('textarea').value.trim();
+                if (!value) { notice = '请填写剧情构想。'; refresh(); return; }
+                const ctx = context();
+                const state = director.state(ctx);
+                proposal.summary = value;
+                editingBrief = false;
+                notice = '';
+                director.save(ctx, state);
+            }
             else if (action === 'reject') director.discussion.reject(proposal?.id);
             else if (action === 'cancel-guide') director.discussion.cancelGuide();
             else if (action === 'retry-guide') void director.discussion.prepareGuide();
@@ -788,12 +940,20 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         else if (eventWindow.hidden) showEvent();
         else eventWindow.hidden = true;
     };
+    function setEvents(enabled) {
+        dismissOffer(true);
+        if (enabled && missingSetup()) {
+            eventWindow.hidden = true; open('settings'); return;
+        }
+        try {
+            eventNotice = enabled ? '' : '随机事件已暂停';
+            director.update({ enabled });
+        } catch (error) { notice = eventNotice = error.message; }
+        refresh();
+    }
     const change = event => {
         try {
-            if (event.target === get('enable-events') && event.target.checked && missingPreset()) {
-                event.target.checked = false; open('settings'); return;
-            }
-            if (event.target === get('enable-events')) director.update({ enabled: event.target.checked });
+            if (event.target === get('enable-events')) return setEvents(event.target.checked);
             else if (event.target === get('persona')) { director.discussion.setPersona(event.target.value); notice = ''; }
             else if (event.target === get('default-persona')) {
                 const ctx = context();
@@ -807,9 +967,9 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
     };
     const head = window.querySelector('header');
     const stopMainDrag = makeDraggable(window, head, { canDrag: () => !window.classList.contains('red-maximized') });
-    const stopDiceDrag = makeDraggable(diceDock, floatingDie, { ignoreButtons: false });
-    const stopStoryProgressDrag = makeDraggable(tracker, storyProgressButton, { ignoreButtons: false });
-    const stopTrackDrag = makeDraggable(tracker, trackHead, { ignoreButtons: false });
+    const stopDiceDrag = makeDraggable(diceDock, floatingDie, { ignoreButtons: false, onMove: positionOffer });
+    const stopStoryProgressDrag = makeDraggable(tracker, storyProgressButton, { ignoreButtons: false, onMove: rememberTracker });
+    const stopTrackDrag = makeDraggable(tracker, trackHead, { ignoreButtons: false, onMove: rememberTracker });
     trackHead.addEventListener('click', () => {
         showDetails = !showDetails;
         if (showDetails) resetStoryProgress();
@@ -834,15 +994,7 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         else if (action === 'director') { eventWindow.hidden = true; open('events'); }
     };
     const miniChange = event => {
-        if (event.target !== mini('enabled')) return;
-        if (event.target.checked && missingSetup()) {
-            event.target.checked = false; eventWindow.hidden = true; open('settings'); return;
-        }
-        try {
-            director.update({ enabled: event.target.checked }); eventNotice = event.target.checked ? '' : '随机事件已暂停';
-        }
-        catch (e) { eventNotice = e.message; }
-        refresh();
+        if (event.target === mini('enabled')) setEvents(event.target.checked);
     };
     window.addEventListener('click', click); window.addEventListener('change', change); input.addEventListener('keydown', keydown); entry.addEventListener('click', launch);
     floatingDie.addEventListener('click', throwDice);
@@ -873,7 +1025,9 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
     observer?.observe(miniCanvas, { attributes: true, attributeFilter: ['width', 'height'] });
     refresh();
     return { refresh, open, dispose() {
-        disposed = true; dice.dispose();
+        disposed = true; dice.dispose(); dismissOffer(); clearTimeout(idleTimer);
+        if (replacement.open) replacement.close('keep');
+        replacement.remove(); delete director.confirmReplacement;
         doc.defaultView.removeEventListener('pageshow', resumeDice);
         doc.removeEventListener('visibilitychange', resumeDice);
         resetStoryProgress();

@@ -295,7 +295,9 @@ export function playArrival(host, event, story, reduced, finish) {
     const start = win.performance.now();
     let frame;
     host.dataset.arrival = String(k);
-    host.setAttribute('aria-label', shot.label + ' · ' + event.title + '，查看详情');
+    host.dataset.title = event.title.trim();
+    host.style.setProperty('--cue-duration', shot.sec + 's');
+    host.setAttribute('aria-label', event.title + '，查看详情');
     host.hidden = false;
     function tick(now) {
         const t = Math.max(0, (now - start) / 1000);

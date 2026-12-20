@@ -56,18 +56,18 @@ for (const mode of ['story', 'doupo', 'major', 'chain']) for (const ending of ['
         const target = mode === 'doupo' ? 3 : 2;
         for (let i = 1; i <= target; i++) {
             const p = start();
-            assert.match(p, /chuyue_plot_complete:true/); assert.ok(!p.includes('chuyue_plot_complete:false'));
+            assert.ok(p.includes(current().endToken)); assert.doesNotMatch(p, /chuyue_plot_complete/);
             assert.equal(p.includes(ending === 'smart' ? '收尾提醒' : '进入收尾阶段'), i === target);
             reply(prose);
         }
         if (ending === 'smart') {
             assert.equal(current().turns, target);
-            assert.match(start(), /收尾提醒/); reply(yes);
+            assert.match(start(), /收尾提醒/); reply(current().endToken + prose);
         }
         if (mode === 'chain') {
             assert.equal(s.progression.awaitingNext, true);
             await d.refill(); assert.equal(s.progression.stageIndex, 2);
-            start(); reply(yes);
+            start(); reply(current().endToken + prose);
             assert.equal(s.progression, null);
         }
         assert.ok(!current());
@@ -90,13 +90,13 @@ test('副 AI 请求不主动携带输出限制', async () => {
         [], { headerPreset: nativeHeaderReference('demo'), maxOutputTokens: 2200 }, new AbortController().signal, { endpoint: 'https://test.invalid/v1', apiKey:'x', model:'test' });
     assert.ok(!('max_tokens' in body || 'max_completion_tokens' in body));
 });
-for (const phase of ['complete', 'incomplete', 'stopped']) test('强制模式：首行 true 以完成楼层为准 ' + phase, () => {
+for (const phase of ['complete', 'incomplete', 'stopped']) test('强制模式：专属标识 以完成楼层为准 ' + phase, () => {
     const { d, ctx, s, start } = fixture('story', 'smart');
     s.injectionMode = 'force';
     start();
     const bound = d.forcedEvent(), info = { requestRole:'foreground', eventPresent:true };
     d.transport(bound, 'start', info);
-    ctx.chat.push({ mes: yes, gen_finished: 'done' });
+    ctx.chat.push({ mes: s.storyEpisode.endToken + prose, gen_finished: 'done' });
     if (phase === 'stopped') d.stop(true);
     d.receive(ctx.chat.length - 1);
     if (phase !== 'stopped') assert.equal(s.storyEpisode, null);
@@ -124,9 +124,9 @@ test('重大事件在传输不可见且正文延迟写入时正常计数', async
 
 test('首行只有标记没有正文时不结束，未到目标时可以自然结束', () => {
     const { d, s, start, reply } = fixture('story', 'smart');
-    start(); reply('<!-- chuyue_plot_complete:true -->');
+    start(); reply(s.storyEpisode.endToken);
     assert.equal(s.storyEpisode.turns, 0);
-    d.switchChat(); start(); reply(yes);
+    d.switchChat(); start(); reply(s.storyEpisode.endToken + prose);
     assert.equal(s.storyEpisode, null);
 });
 
@@ -170,44 +170,53 @@ test('已生效的剧情使用新楼层计数，缺少完成字段时等待结�
     d.receive(ctx.chat.length - 1, 'normal');
     assert.equal(track.turns, 2);
 });
-test('命轨进行中确认方向，等到下一阶段再生成，取消后可以重新抽取', async () => {
-    const { d, s, start, reply } = fixture('chain');
+for (const mode of ['plain', 'major', 'story', 'chain']) test(mode + ' 应用构想先询问，保留或替换正在推进的事件', async () => {
+    const { d, s, start, reply } = fixture(mode);
     const disc = new Discussion(d);
+    if (mode === 'story') {
+        s.storyIndex = { version: 3, storyMode: 'semi', characterMode: 'mixed', creativeMode: 'world',
+            materials: [{ i: 0, c: 0, title: '地区', content: '测试城市' }] };
+    } else {
+        s.eventPool[0].duration = 3;
+        await d.rollNow();
+        if (mode === 'chain') d.confirmEvent();
+    }
+    start(); reply();
+    if (mode === 'chain') { await d.refill(); start(); reply(); }
+    const previous = d.runningEvent(s);
+    assert.ok(previous?.turns);
     const calls = [];
     d.request = async (_, messages) => {
         calls.push(JSON.stringify(messages));
-        return JSON.stringify({ events: Array.from({length:3}, (_,i) => ({ title: '剧情', content: '线索' + calls.length + '-' + i })) });
+        return JSON.stringify({ events: [1, 2, 3].map(i => ({ title: '出发' + i, content: '清晨的码头' + i })) });
     };
-    await d.rollNow(); d.confirmEvent(); start(); reply(); await d.refill();
-    start(); reply();
-    s.discussion.proposal = { id: 'p', summary: '下一段见面' };
-    disc.accept('p');
-    await new Promise(resolve => setImmediate(resolve));
+    s.discussion.proposal = { id: 'p', summary: '清晨乘船去海岛' };
+    d.confirmReplacement = () => false;
+    assert.equal(await disc.accept('p'), null);
+    assert.equal(d.runningEvent(s), previous);
+    assert.equal(s.discussion.proposal.id, 'p');
+    assert.equal(calls.length, 0);
+    d.confirmReplacement = () => true;
+    assert.ok(await disc.accept('p'), s.error);
     assert.equal(calls.length, 1);
-    start(); reply(); await d.refill();
-    assert.equal(calls.length, 2);
-    assert.match(calls[1], /下一段见面/);
+    assert.match(calls[0], /清晨乘船去海岛/);
     assert.equal(s.pendingEvent.guideId, s.discussion.guide.id);
-    disc.cancelGuide();
-    assert.ok(s.progression.awaitingNext);
-    assert.ok(await d.rollNow());
-    assert.doesNotMatch(calls.at(-1), /下一段见面/);
-    assert.equal(s.progression.stageIndex, 2);
+    assert.match(s.pendingEvent.event.title, /出发/);
+    assert.equal(s.eventPool.length, 2);
+    if (mode === 'chain') assert.equal(s.pendingEvent.confirmed, false);
 });
-test('即时投掷只在投掷时使用讨论方向，回复成功后清除', async () => {
+test('即时模式确认讨论后立即投掷，回复成功后清除', async () => {
     const { d, s, start, reply } = fixture('plain');
     const disc = new Discussion(d);
     s.diceMode = 'instant';
     const calls = [];
     d.request = async (_, messages) => {
         calls.push(JSON.stringify(messages));
-        return JSON.stringify({ events: [{ title: '门外', content: '有人敲门' }] });
+        return JSON.stringify({ events: [1, 2, 3].map(i => ({ title: '门外' + i, content: '有人敲门' + i })) });
     };
     s.discussion.proposal = { id: 'a', summary: '唯一的讨论方向' };
-    disc.accept('a');
-    await new Promise(resolve => setImmediate(resolve));
-    assert.equal(calls.length, 0);
-    assert.ok(await d.rollNow());
+    assert.ok(await disc.accept('a'));
+    assert.ok(s.pendingEvent?.event.instant);
     assert.equal(calls.length, 1);
     assert.match(calls[0], /唯一的讨论方向/);
     start(); reply();
@@ -257,8 +266,7 @@ test('重大事件遇到只有思考和变量的回复不推进，不足 500 字
 
 test('普通池刷新只统计完成并有正文的楼层', () => {
     const { d, s, ctx } = fixture('major');
-    s.poolRefreshTurns = 3;
-    s.eventPoolGenerationTurn = 0;
+    s.eventPoolGenerationTurn = 2;
     ctx.chat.push({ is_user: true, mes: '开始' },
         { mes: '有效正文', gen_finished: true },
         { mes: '还没完成', gen_finished: false },

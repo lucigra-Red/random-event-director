@@ -180,7 +180,7 @@ test('无日期的黄昏剧情可连续重投，也可在停止主聊天后重�
         assert.notEqual(f.s.storyEpisode.id, firstId);
         f.ctx.stopGeneration();
         assert.equal(await f.d.reroll(), true);
-        assert.equal(f.nativeCalls.length, 3);
+        assert.equal(f.nativeCalls.length, 1);
         assert.equal(f.stats().stops, 1);
         assert.equal(f.forwarded.length, 0);
         assert.ok(f.requests.every(payload => JSON.stringify(payload).includes('卡内剧情已定位')));

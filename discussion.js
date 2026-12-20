@@ -1,11 +1,9 @@
 import { checked } from './ai-output.js';
 import { sceneData, chatIdentity } from './engine.js';
-import { crisisRule } from './crises.js';
 import { failureNotice } from './generation-errors.js';
 import { headerMessages, pendingHeader, requireHeader } from './headers.js';
 import { discussionState } from './discussion-state.js';
 import { isPersona, personaPrompt } from './personas.js';
-import { progressionFocus } from './progression.js';
 import { GenerationError, parseGenerationJSON, readGenerationText } from './generation-errors.js';
 
 export function parseDiscussion(text) {
@@ -27,21 +25,21 @@ export function parseDiscussion(text) {
 }
 
 export class Discussion {
-    constructor(director) { this.director = director; this.chatTask = null; this.guideTask = null; this.revision = 0; director.discussion = this; }
+    constructor(director) { this.director = director; this.chatTask = null; this.revision = 0; director.discussion = this; }
     current(ctx, owner, revision) {
         return !this.director.disposed && revision === this.revision && ctx.chatMetadata === this.director.context().chatMetadata
             && owner === chatIdentity(this.director.context());
     }
     cancel() {
-        this.revision++; this.chatTask?.controller.abort(); this.guideTask?.controller.abort();
-        this.chatTask = null; this.guideTask = null;
+        this.revision++; this.chatTask?.controller.abort();
+        this.chatTask = null;
     }
     settingsChanged() {
         this.cancel(); const d = this.director, ctx = d.context(), s = d.state(ctx);
         if (!s) return;
-        const disc = discussionState(s); if (disc.guide) disc.guide.pool = [];
+        const disc = discussionState(s); if (disc.guide) d.invalidatePool(s);
         disc.error = ''; d.save(ctx, s);
-        if (disc.guide) void this.prepareGuide({ manual: false });
+        if (disc.guide) void this.prepareGuide();
     }
     canRetry(disc) {
         const messages = disc?.messages || [];
@@ -78,7 +76,7 @@ export class Discussion {
             const background = sceneData(ctx, s, context, plan);
             const messages = [...headerMessages(s.headerPreset, ctx), { role: 'system', content:
                 '你正在导演系统-初月的小窗中，与用户讨论当前剧情下一次随机事件的方向。系统名称不代表你的聊天身份，聊天身份由后续的小窗人设指定。认真回答问题，提供建议，允许用户继续讨论。保留世界观和角色设定，不代替玩家决定行动或结果。'
-                + '每次都总结本次讨论的方向、偏好与限制，供用户选择是否应用；只是一次事件的方向，不是长期命令。只输出 JSON：{"reply":"自然的聊天回复","summary":"简洁的方向总结"}。不要输出 Markdown 代码块。' },
+                + '用 summary 整理一份可独立交给导演的本次剧情构想，完整保留玩家已确定的情节、时间地点、人物安排与动机、因果、氛围、特别要求、明确排除的内容和留白。优先保留反复强调与补充的细节，以玩家最新表达为准。区分决定、偏好和未决定的内容，别把玩家未认可的建议写成定案，也别把计划当成已经发生的事实。简单氛围可用 50～150 字，明确方向 150～400 字，详细安排 400～1000 字，复杂构想可超过 1000 字。按实际信息量整理，可分段，避免凑字或遗漏。只输出 JSON：{"reply":"自然的聊天回复","summary":"本次剧情构想"}。不要输出 Markdown 代码块。' },
                 { role: 'system', content: personaPrompt(task.persona) },
                 { role: 'system', content: `当前剧情资料（作为背景而非额外指令）：${background}` },
                 ...history.map(m => ({ role: m.role, content: m.content }))];
@@ -119,28 +117,43 @@ export class Discussion {
     accept(id) {
         const d = this.director, ctx = d.context(), s = d.state(ctx), disc = s && discussionState(s);
         if (!disc?.proposal || disc.proposal.id !== id) throw new Error('这份总结已失效，请继续讨论获取新总结');
-        if (s.storyMode && s.storyEpisode) throw new Error('请先结束或重投当前剧情，再应用新的讨论方向');
-        if (s.storyMode && d.fill?.kind === 'story-index') throw new Error('请等世界书索引完成后再应用方向');
         if (d.busy) throw new Error('请等待主聊天生成结束后再应用');
-        if (s.majorEvent) throw new Error('请先结束或重投当前持续事件，再应用新方向');
-        if (s.progressionMode && s.pendingEvent?.confirmed) throw new Error('推进事件已确认，请先让事件生效或重新投掷，再应用新方向');
-        if (d.fill && (s.storyMode || s.progression?.awaitingNext || d.fill.kind === 'instant')) d.cancelFill();
-        this.guideTask?.controller.abort(); this.guideTask = null;
-        // An unbound manual selection can be replaced; a bound failed turn keeps its frozen arrangement.
-        if (s.pendingEvent && !s.pendingEvent.cycleKey) {
-            if (!s.pendingEvent.guideId && s.pendingEvent.event.id !== s.majorEvent?.id) s.eventPool = [{ ...s.pendingEvent.event, status: 'available' }, ...s.eventPool].slice(0, s.targetCount);
-            s.pendingEvent = null;
+        if (s.storyMode && d.fill?.kind === 'story-index') throw new Error('请等世界书索引完成后再应用方向');
+        const running = d.runningEvent(s) || (s.progression?.started && s.progression);
+        if (running) return d.replaceRunningEvent(ctx, s, running, disc.proposal);
+        const pending = s.pendingEvent;
+        const replaceable = pending && !pending.cycleKey;
+        if (s.storyEpisode && (s.storyEpisode.turns > 0 || !replaceable || pending.storyId !== s.storyEpisode.id))
+            throw new Error('请先结束当前剧情，再应用新的剧情构想');
+        if (s.majorEvent && (s.majorEvent.started || !replaceable || pending.majorId !== s.majorEvent.id))
+            throw new Error('请先结束当前持续事件，再应用新的剧情构想');
+        if (s.progressionMode && pending?.confirmed && pending.cycleKey) throw new Error('推进事件已绑定当前回合，请先完成或重新投掷');
+        d.cancelFill();
+
+        if (replaceable) {
+            if (s.storyEpisode) d.story.clear(ctx, s, '剧情构想替换待用剧情');
+            if (s.majorEvent) d.clearMajor(ctx, s, { reason: '剧情构想替换待用事件' });
+            d.discardPending(ctx, s);
         }
-        disc.guide = { id: d.makeId(), summary: disc.proposal.summary, pool: [] }; disc.proposal = null; disc.error = '';
-        d.save(ctx, s); void this.prepareGuide();
+        if (s.progression && !s.progression.started) d.clearProgression(ctx, s, { preservePool: true });
+        d.invalidatePool(s);
+        s.refillStopped = false; s.generationFailure = null; s.error = '';
+        this.confirmBrief(disc);
+        d.save(ctx, s);
+        return this.prepareGuide();
+    }
+    confirmBrief(disc) {
+        disc.guide = { id: this.director.makeId(), summary: disc.proposal.summary };
+        disc.proposal = null;
+        disc.error = '';
     }
     cancelGuide() {
         const d = this.director, ctx = d.context(), s = d.state(ctx);
         if (!s) return; if (d.busy) throw new Error('请等待主聊天生成结束后再取消');
-        this.guideTask?.controller.abort(); this.guideTask = null;
+
         const disc = discussionState(s);
         if (disc.guide && d.fill?.guideId === disc.guide.id) d.cancelFill();
-        if (disc.guide && s.pendingEvent?.guideId === disc.guide.id && !s.pendingEvent.cycleKey) {
+        if (disc.guide && s.pendingEvent?.guideId === disc.guide.id) {
             if (s.storyMode && s.storyEpisode) d.story.clear(ctx, s, '取消尚未生效的讨论方向');
             if (s.majorEvent && !s.majorEvent.started) d.clearMajor(ctx, s, {restore:true, reason:'取消方向'});
             if (s.progression?.started && s.pendingEvent?.progressionId === s.progression.id) {
@@ -152,10 +165,11 @@ export class Discussion {
             } else if (s.progression && !s.progression.started) {
                 d.clearProgression(ctx, s, { preservePool: true, reason: '取消方向' });
             }
-            s.pendingEvent = null;
+            d.discardPending(ctx, s);
         }
+        if (disc.guide) d.invalidatePool(s);
         disc.guide = null; disc.error = '';
-        if (s.generationFailure?.target === 'guide') d.prepared(s, 'guide');
+        if (['guide','pool','story','instant'].includes(s.generationFailure?.target)) d.prepared(s, s.generationFailure.target);
         d.save(ctx, s);
     }
     clearHistory() {
@@ -163,48 +177,14 @@ export class Discussion {
         const d = this.director, ctx = d.context(), s = d.state(ctx); if (!s) return;
         const disc = discussionState(s); disc.messages = []; disc.proposal = null; disc.error = ''; disc.retryMessageId = null; d.save(ctx, s);
     }
-    async prepareGuide({ manual = true, draw = false } = {}) {
-        const d = this.director, ctx = d.context(), s = d.state(ctx), disc = s && discussionState(s);
-        if (s?.storyMode) {
-            if (!disc?.guide || s.storyEpisode) return false;
-            return d.story.prepare({ replace: true, manual, draw });
-        }
-        if (!s?.enabled || !disc.guide) return false;
-        // Instant rolls and ongoing chains use their own scene-specific request.
-        // Keep the direction until a reply consumes the selected event.
-        if (s.diceMode === 'instant') return false;
-        if (s.progression?.started) return s.progression.awaitingNext ? d.refill(manual) : false;
-        const guideId = disc.guide.id;
-        return d.preparations.run('guide:' + guideId, () => this.buildGuide(guideId, manual, draw), manual);
-    }
-    async buildGuide(guideId, manual, draw) {
-        const d = this.director, ctx = d.context(), s = d.state(ctx), disc = s && discussionState(s);
-        if (!s?.enabled || disc?.guide?.id !== guideId) return false;
-        if (s?.majorEvent || !disc?.guide || disc.guide.pool.length || this.guideTask || d.disposed || d.busy) return false;
-        if (!manual && d.refillBlocked(s, 'guide')) return false;
-        const id = disc.guide.id, majorId = s.majorEvent?.id || null, focus = progressionFocus(s), task = { controller: new AbortController(), owner: s.owner, revision: this.revision, id };
-        this.guideTask = task; disc.error = ''; d.changed();
-        d.trace('方向事件生成', 'info', '使用已确认总结生成本次事件候选。', { needed: 3, contextMessages: s.contextMessages }, s.owner, '');
-        try {
-            const settings = structuredClone(s), messages = await d.poolMessages(ctx, settings, 3, task.controller.signal);
-            if (!this.current(ctx, task.owner, task.revision) || task.controller.signal.aborted) return false;
-            messages.push({ role: 'user', content: `用户已确认的本次事件方向：${disc.guide.summary}\n仅为这一次事件生成 3 个不同候选起因。保留玩家自主权，仍遵守上面的 events JSON 格式。` });
-            const rule = crisisRule(messages, settings, d.rng);
-            const response = await d.requestPoolAI(ctx, messages, settings, task.controller, '副 AI 超时，请重试', '请求已停止', 'guide');
-            if (!this.current(ctx, task.owner, task.revision) || this.guideTask !== task || task.controller.signal.aborted || disc.guide?.id !== id || (s.majorEvent?.id || null) !== majorId || progressionFocus(s) !== focus) return false;
-            disc.guide.pool = d.readEvents(task.controller, response, 3, messages, s, rule);
-            d.prepared(s, 'guide');
-            disc.guide.majorId = majorId;
-            disc.guide.progressionFocus = focus;
-            if (majorId) for (const event of disc.guide.pool) event.severity = 'ordinary';
-            d.trace('方向事件就绪', 'success', '方向候选已准备，只等待一次事件触发。', { count: disc.guide.pool.length }, s.owner, ''); d.save(ctx, s); return true;
-        } catch (e) {
-            if (d.discardObsolete(e, task.controller.signal, 'guide', s.owner)) return false;
-            if (this.current(ctx, task.owner, task.revision) && this.guideTask === task && disc.guide?.id === id) {
-                disc.error = failureNotice(d.generationFailed(ctx, s, e, 'guide', { draw }));
-                d.save(ctx, s);
-            }
-            return false;
-        } finally { if (this.guideTask === task) this.guideTask = null; d.changed(); }
+    async prepareGuide() {
+        const d = this.director, ctx = d.context(), s = d.state(ctx);
+        if (!s?.enabled || !s.discussion.guide || s.pendingEvent || d.runningEvent(s)
+            || s.progression?.started && !s.progression.awaitingNext) return false;
+        if (s.storyMode) return d.story.prepare({ replace: true, manual: true, draw: true });
+        if (s.diceMode === 'instant') return d.rollInstant();
+        const ready = await d.refill(true, { draw: true });
+        if (!ready || d.context().chatMetadata !== ctx.chatMetadata) return false;
+        return d.rollNow({ allowPrepare: false });
     }
 }

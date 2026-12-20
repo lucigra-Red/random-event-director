@@ -1,10 +1,10 @@
-import { indexed, indexProgress, directorNames, plotNames, castNames } from './story-index.js';
+import { indexed, indexProgress, creativeDirection, creativeNames, plotNames, castNames } from './story-index.js';
 import { STORY_PRESET } from './presets.js';
 import { sceneDetail } from './major-events.js';
 import { failureNotice } from './generation-errors.js';
 import { CURRENT_VERSION } from './updates.js';
 import { settingHelp } from './settings-layout.js';
-import { plays, currentPlay } from './play-styles.js';
+import { plays, currentPlay, playAdvice } from './play-styles.js';
 import { linked } from './doupo.js';
 
 export function mountUI(director, context, doc = document) {
@@ -19,16 +19,18 @@ export function mountUI(director, context, doc = document) {
       <section class="red-settings-section red-plays">
         <h3>导演席 <small data-role="play-current" aria-live="polite"></small></h3>
         <div class="red-play-grid" role="group" aria-label="一键选择玩法">
-          ${plays.map(({key,directorPreset,settings,hint}) => `<button type="button" data-play="${key}" aria-pressed="false">
+          ${plays.map(({key,directorPreset}) => `<button type="button" data-play="${key}" aria-pressed="false">
             <strong>${directorPreset.name.split(' · ')[0]}</strong>
-            <span>${hint}</span><small>${settings.contextMessages} 层 · ${settings.targetCount} 个候选</small>
           </button>`).join('')}
         </div>
         <p data-role="play-info"></p>
         <div class="red-setting-row"><label><input type="checkbox" data-setting="feimu"> 开启绯慕</label>
-        ${settingHelp('绯慕', '<p>开启「瑟瑟模式」，为新候选加入艳遇、暧昧与亲密互动。比例指候选数量，不代表抽中概率，情境不适合时可能减少。切换玩法保留此设置。</p>')}</div>
-        <div class="red-setting-field red-conditional-setting" data-role="feimu-options" hidden>
-          <label class="red-column">绯慕倾向<select class="text_pole" data-setting="feimuLevel"><option value="light">点缀 · 20%</option><option value="balanced">均衡 · 40%</option><option value="rich">浓郁 · 70%</option></select></label>
+        ${settingHelp('绯慕', '<p>开启「瑟瑟模式」，为新候选加入艳遇、暧昧与亲密互动。点缀约 20%，均衡约 40%，浓郁约 70%。比例指候选数量，不代表抽中概率，情境不适合时可能减少。切换玩法保留此设置。</p>')}</div>
+        <div class="red-level-panel" data-role="feimu-options">
+          <div><p>增加艳遇、暧昧与亲密互动</p>
+          <div class="red-segments" role="group" aria-label="绯慕倾向">
+            <button type="button" data-level="light">点缀</button><button type="button" data-level="balanced">均衡</button><button type="button" data-level="rich">浓郁</button>
+          </div></div>
         </div>
       </section>
       <div data-role="connection-host"></div>
@@ -47,27 +49,29 @@ export function mountUI(director, context, doc = document) {
         <button type="button" class="menu_button red-cancel-preparation" data-action="cancel-index" hidden>取消读取世界书</button>
         ${settingHelp('剧情世界书', '<p>只读角色卡内嵌的世界书，包含停用条目。首次手动分批发送给副 AI，按书的大小可能产生多次调用。中断后可继续，重建成功才替换已有索引。</p><p>按正文日期、当前卷章和近期经历选择资料。无预设剧情时也能使用。可手动修改识别结果，切换类型会清空旧候选，保留进行中的剧情。</p>')}
       </div></section>
-      <section class="red-settings-section"><h3>事件追踪与收尾</h3><div class="red-settings-content">
+      <details class="red-settings-section"><summary>事件追踪与收尾</summary><div class="red-settings-content">
         <label class="red-column">事件追踪栏<select class="text_pole" data-setting="trackerDisplay"><option value="auto">7 秒后收起</option><option value="always">始终显示</option><option value="hidden">完全隐藏</option></select></label>
         <label class="red-column">事件结束方式<select class="text_pole" data-setting="endingMode"><option value="fixed">定回合收尾</option><option value="smart">智能判断收尾</option></select></label>
-        ${settingHelp('事件收尾', '<p>两种模式都可以提前结束。瞬时事件只用一轮，普通持续事件预计 2～3 回合，重大事件 4～8 回合。定回合模式在最后一轮收尾。智能模式由主 AI 在首行判断，可提前结束，达到预计回合后会提醒收尾。没有完成标记时仍会继续推进。</p><p>设置在下个事件或阶段生效。普通推进的起始方向在首次有效回复后进入后续阶段。</p>')}
-        <div class="red-settings-grid">${[['stageTurns','每个后续'],['storyTurns','黄昏剧情'],['doupoTurns','斗破剧情']].map(([key,label]) => `<label class="red-column">${label}（回合）<input class="text_pole" type="number" min="1" max="20" data-setting="${key}"></label>`).join('')}</div>
-      </div></section>
-      <section class="red-settings-section"><h3>触发与推进</h3><div class="red-settings-content">
-        <label class="red-primary-toggle"><input type="checkbox" data-setting="enabled"> <span data-role="enabled-label">开启本聊天的随机事件导演</span></label>
-        <div class="red-setting-row"><label><input type="checkbox" data-setting="progressionMode"> 事件推进模式</label>
-        ${settingHelp('事件推进模式', '<p>先抽取并确认一个起始事件。主聊天成功回复后，生成相关池并自动抽取后续；每个后续按设置收尾，再生成池并抽取下一个。默认推进 5 个后续事件，也可主动结束。</p><p>复用所选导演预设；失败、重生成和暂停不推进计数，此模式暂停概率和固定回合自动抽取。</p>')}</div>
+        ${settingHelp('事件收尾', '<p>两种方式都允许提前结束。定回合在预计回合收尾，智能收尾到期后提醒主 AI，剧情未完可以继续。命轨的起始方向生效后接续下一阶段。</p>')}
+        <label class="red-column">剧情篇幅<select class="text_pole" data-setting="storyLength"><option value="brief">紧凑 · 70%</option><option value="natural">自然 · 100%</option><option value="long">舒展 · 150%</option></select></label>
+        <p class="red-help">按导演推荐的回合数调整，从下个事件或阶段开始生效。瞬时事件始终只用一回合。</p>
+      </div></details>
+      <details class="red-settings-section"><summary>触发与推进</summary><div class="red-settings-content">
+        <label class="red-primary-toggle"><input type="checkbox" data-role="new-chat-enabled"> 新聊天默认开启随机事件</label>
+        <div class="red-setting-row"><label><input type="checkbox" data-setting="progressionMode"> 连续剧情模式</label>
+        ${settingHelp('连续剧情模式', '<p>单个事件本身可以持续多回合。开启后，先抽取并确认一个起始事件。主聊天成功回复后，生成相关池并自动抽取后续；每个后续按设置收尾，再生成池并抽取下一个。默认推进 5 个后续事件，也可主动结束。</p><p>复用所选导演预设；失败、重生成和暂停不推进计数，此模式暂停概率和固定回合自动抽取。</p>')}</div>
         <div class="red-setting-field red-conditional-setting" data-role="progression-settings" hidden><label class="red-column">后续事件轮数<input class="text_pole" type="number" min="1" max="20" data-setting="progressionCycles"></label></div>
         <div class="red-setting-row"><label><input type="checkbox" data-setting="fixedRoundEnabled"> 固定回合随机</label>
         ${settingHelp('固定回合随机', '<p>按设定回合数触发，关闭后恢复概率触发。完整回复后计数，重生成和后台请求不重复计数。</p>')}</div>
         <div class="red-setting-field red-conditional-setting" data-role="fixed-rounds" hidden><label class="red-column">固定回合数<input class="text_pole" type="number" min="1" max="100" data-setting="fixedRoundInterval"></label><p class="red-help" data-role="fixed-progress"></p></div>
         <label class="red-column">随机事件概率（%）<input class="text_pole" type="number" min="0" max="100" data-setting="triggerProbability"></label>
-      </div></section>
+      </div></details>
       <section class="red-settings-section"><h3>上下文与参考</h3><div class="red-settings-content">
         <p class="red-help">自动参考酒馆提示词。普通模式补入最近 6 层，黄昏模式补入 16 层，包含隐藏楼层，跳过 0 楼。无法取得预览时使用近期正文和背景资料。</p>
         <p class="red-help red-inline-status" data-role="main-prompt-status"></p>
       </div></section>
       <section class="red-settings-section"><h3>显示与注入</h3><div class="red-settings-content">
+        <div class="red-segments" role="group" aria-label="界面样式"><button type="button" data-appearance="classic">经典</button><button type="button" data-appearance="simple">舒缓</button></div>
         <label><input type="checkbox" data-setting="hideDice"> 隐藏悬浮骰子</label>
         <label><input type="checkbox" data-setting="showArrivals"> 事件登场动画</label>
         <label class="red-column">事件注入方式<select class="text_pole" data-setting="injectionMode">
@@ -81,12 +85,9 @@ export function mountUI(director, context, doc = document) {
         <div class="red-setting-row red-setting-wide"><label><input type="checkbox" data-setting="smartExtract"> 智能提取正文</label>
         ${settingHelp('智能提取正文', '<p>对补入的近期正文使用已识别的格式。生成候选时可以一并识别最近一两条 AI 回复的格式。识别失败时继续使用本地清理过的正文。</p>')}</div>
         <div class="red-setting-row red-setting-wide"><label><input type="checkbox" data-setting="semanticRefinement"> 剧情精炼（实验性）</label>
-        ${settingHelp('剧情精炼', '<p>如果副 AI 在生成事件或讨论剧情时拒绝回复，可以开启后再试。初月会先整理已经发生的剧情，再继续生成或讨论。平时能正常使用，保持关闭即可。</p>')}</div>
+        <p class="red-generation-note">NSFW 破不开时，可以试试这个选项。事件生成和小窗讨论都适用。</p></div>
         <div class="red-setting-row red-setting-wide"><label><input type="checkbox" data-setting="strictPool"> 严格事件池校验</label>
         <small>默认自动修复格式，保留至少 60% 有效候选。勾选后要求完整 JSON 和全部有效候选。</small></div>
-        <div class="red-setting-field"><label class="red-column">事件池目标数量<input class="text_pole" type="number" min="1" max="20" data-setting="targetCount"></label></div>
-        <div class="red-setting-field"><label class="red-column">事件池更新上限（回合）<input class="text_pole" type="number" min="3" max="5" data-setting="expiryTurns"></label>
-        ${settingHelp('事件池更新上限', '<p>每批事件池在 3 回合至设置上限之间随机选定更新回合。持续事件期间延后刷新，重大事件结束后换池。</p><p>到期前用完不自动补充，掷骰也不会提前补池；可手动更新事件池。到期时未用完的候选也会更新，已抽取的事件保留。</p>')}</div>
         <div class="red-setting-field"><label><input type="checkbox" data-setting="unlimitedGenerationTime"> 副 AI 生成不限时</label>
         <label class="red-column" data-role="timeout-field" hidden>最多等待（秒）<input id="red-ai-timeout" class="text_pole" type="number" min="5" max="600" data-setting="timeoutSeconds"></label>
         ${settingHelp('副 AI 生成时间', '<p>默认勾选“不限时”，等待生成完成，可手动停止。取消勾选后按填写的秒数限制，范围为 5～600 秒。</p><p>适用于事件生成、小窗讨论和世界书首次读取；API 服务自身的超时限制仍有效。</p>')}</div>
@@ -115,7 +116,7 @@ export function mountUI(director, context, doc = document) {
         let s, chat;
         try { chat = director.state(); s = director.settingsState(); } catch (e) { field('status').textContent = e.message; return; }
         field('settings-scope').textContent = chat ? '正在编辑当前聊天的设置。' : '未打开聊天：可以配置 API 和预设；下方选项保存为新聊天默认值，不改变已有聊天。';
-        field('enabled-label').textContent = chat ? '开启本聊天的随机事件导演' : '新聊天默认开启随机事件导演';
+        field('new-chat-enabled').checked = director.defaultEnabled();
         root.classList.toggle('red-dusk', Boolean(s?.storyMode));
         field('story-settings').hidden = !s?.storyMode;
         const inDoupo = linked(context(),chat);
@@ -129,24 +130,31 @@ export function mountUI(director, context, doc = document) {
         field('story-index-summary').hidden = inDoupo || !ready;
         if (ready && !inDoupo) {
             const rows = index.materials;
-            field('story-voice').textContent = '当前导演 · ' + (chat.directorPreset.id === STORY_PRESET.id ? directorNames[index.storyMode] : chat.directorPreset.name);
+            const direction = creativeDirection(index);
+            field('story-voice').textContent = '当前导演 · ' + (chat.directorPreset.id === STORY_PRESET.id ? creativeNames[direction] : chat.directorPreset.name);
             field('story-counts').textContent = '有效资料 ' + rows.length + '　剧情 ' + rows.filter(x=>x.c===4).length + '　人物 ' + rows.filter(x=>x.c===1).length;
             for (const select of root.querySelectorAll('[data-index-field]')) {
                 select.value = index[select.dataset.indexField];
-                select.disabled = Boolean(director.busy || director.fill || director.discussion?.chatTask || director.discussion?.guideTask);
+                select.disabled = Boolean(director.busy || director.fill || director.discussion?.chatTask);
             }
         }
         root.querySelector('[data-action="story-index"]').textContent = draft ? '继续读取' : ready ? '重建剧情索引' : '读取世界书';
         const selected = currentPlay(s);
         field('play-current').textContent = inDoupo ? '斗破联动' : plays.find(p => p.key === selected)?.directorPreset.name || '自定义玩法';
-        field('play-info').textContent = inDoupo ? '斗破联动期间使用专属玩法。' : (chat ? '切换将结束当前事件并清空候选。' : '所选玩法将用于新聊天。') + '四种玩法均启用智能收尾与正文提取。';
+        field('play-info').textContent = inDoupo ? '斗破联动期间使用专属玩法。' : [playAdvice[selected], chat ? '切换将结束当前事件并清空候选。' : '所选玩法将用于新聊天。'].filter(Boolean).join(' ');
         for (const button of root.querySelectorAll('[data-play]')) {
-            button.disabled = !s || inDoupo || director.busy || Boolean(director.fill || director.discussion?.guideTask);
+            button.disabled = !s || inDoupo || director.busy || Boolean(director.fill);
             button.setAttribute('aria-pressed', String(!inDoupo && button.dataset.play === selected));
         }
         root.querySelector('[data-action="story-index"]').hidden = inDoupo;
         if (inDoupo) field('story-index-status').textContent = '斗破联动 · 使用专属原著索引。有相关节点时，准备新池会先调用副 AI 核对必要前置。';
-        field('progression-settings').hidden = !s?.progressionMode;
+        const automatic = !s?.storyMode && s?.diceMode !== 'instant';
+        field('progression-settings').hidden = !automatic || !s?.progressionMode;
+        for (const key of ['progressionMode','fixedRoundEnabled','triggerProbability']) {
+            const input = root.querySelector('[data-setting="' + key + '"]');
+            (input.closest('.red-setting-row') || input.closest('label')).hidden =
+                !automatic || (key !== 'progressionMode' && (s?.progressionMode || (key === 'triggerProbability' && s?.fixedRoundEnabled)));
+        }
         if (s?.owner !== lastOwner) { notice = ''; lastOwner = s?.owner; }
         if (!s?.pendingEvent && notice === '随机事件已准备，将在下一次正常生成时生效。') notice = '';
         connectionUI.refresh();
@@ -159,23 +167,24 @@ export function mountUI(director, context, doc = document) {
             if (el.type === 'checkbox') el.checked = Boolean(s?.[name]);
             else if (doc.activeElement !== el) el.value = s?.[name] ?? '';
         }
-        field('feimu-options').hidden = !s?.feimu;
+        field('feimu-options').inert = !s?.feimu;
+        for (const btn of root.querySelectorAll('[data-level]')) btn.setAttribute('aria-pressed', String(btn.dataset.level === s?.feimuLevel));
         field('timeout-field').hidden = s?.unlimitedGenerationTime !== false;
-        field('fixed-rounds').hidden = !s?.fixedRoundEnabled;
+        field('fixed-rounds').hidden = !automatic || s?.progressionMode || !s?.fixedRoundEnabled;
         field('main-prompt-status').textContent = director.mainPromptSnapshot()
             ? '最近一次已取得当前提示词；下次生成候选时会重新读取。'
             : '准备事件候选时自动读取当前提示词，无需先发送聊天。';
         field('fixed-progress').textContent = chat ? `当前进度 ${chat.fixedRoundProgress} / ${s.fixedRoundInterval} 回合`
             : '新聊天从第一个回合开始计数。';
-        field('count').textContent = chat ? `当前可用事件池：${chat.eventPool.length} / ${chat.targetCount}${director.fill ? ' · 副 AI 生成中…' : ''}` : '打开聊天后才能生成事件。';
+        field('count').textContent = chat ? `当前可用事件池：${chat.eventPool.length} / ${chat.discussion.guide ? 3 : chat.targetCount}${director.fill ? ' · 副 AI 生成中…' : ''}` : '打开聊天后才能生成事件。';
         field('pending').textContent = chat?.pendingEvent ? (chat.progressionMode && !chat.pendingEvent.confirmed
             ? '事件已抽取，请到随机事件页或骰子小窗确认后使用。' : '随机事件已准备，将在对应的下一次正常生成时生效。') : '当前没有待用事件。';
         field('recent').textContent = `最近触发：${chat?.recentEvent?.title || '暂无'}`;
-        const paused = chat?.refillStopped && !director.fill && !director.discussion?.guideTask;
+        const paused = chat?.refillStopped && !director.fill;
         field('status').textContent = paused ? failureNotice(chat.generationFailure) || chat.error || notice || (chat.storyDraft ? '可继续读取世界书。' : '事件生成已暂停，请在骰子小窗重试。') : chat?.error || notice || '';
         for (const button of root.querySelectorAll('[data-action]')) button.disabled = !chat?.enabled || director.busy || Boolean(director.fill);
         const cancel = root.querySelector('[data-action="cancel-preparation"]');
-        cancel.hidden = !director.fill && !director.discussion?.guideTask;
+        cancel.hidden = !director.fill;
         cancel.disabled = cancel.hidden;
         const cancelIndex = root.querySelector('[data-action="cancel-index"]');
         cancelIndex.hidden = director.fill?.kind !== 'story-index';
@@ -186,9 +195,8 @@ export function mountUI(director, context, doc = document) {
         root.querySelector('[data-action="story-index"]').disabled = !chat || director.busy || Boolean(director.fill || chat.storyEpisode || director.discussion?.chatTask);
         root.querySelector('[data-action="story-end"]').disabled ||= !chat?.storyEpisode;
         if (chat?.majorEvent) {
-            root.querySelector('[data-action="generate"]').disabled = true;
-            root.querySelector('[data-action="roll"]').disabled = true;
-            field('pending').textContent = chat.majorEvent.event.title + ' · 预计 ' + chat.majorEvent.duration + ' 回合，期间暂停抽取和刷新';
+            root.querySelector('[data-action="generate"]').disabled ||= !chat.majorEvent.started && !chat.discussion.guide;
+            field('pending').textContent = chat.majorEvent.event.title + ' · 预计 ' + chat.majorEvent.duration + ' 回合，期间暂停自动抽取';
         }
         if (field('pool').open) showEvents(chat);
         headerUI.refresh();
@@ -219,17 +227,24 @@ export function mountUI(director, context, doc = document) {
     }
     const onChange = event => {
         const el = event.target, name = el.dataset.setting;
+        if (el === field('new-chat-enabled')) {
+            try { director.saveDefaults({ enabled: el.checked }); }
+            catch (error) { el.checked = director.defaultEnabled(); field('status').textContent = error.message; }
+            return;
+        }
         if (el.dataset.indexField) {
             if (director.story.configure(el.dataset.indexField, el.value)) notice = '已调整，下次准备剧情时生效。';
             refresh(); return;
         }
         if (!name) return;
-        if (name === 'enabled' && el.checked && needsPreset()) { el.checked = false; return; }
+
         notice = '';
         try { director.update({ [name]: el.type === 'checkbox' ? el.checked : el.value }); refresh(); }
         catch (e) { director.fail(e); }
     };
     const onClick = async event => {
+        const choice = event.target.closest('[data-level]');
+        if (choice) { director.update({ feimuLevel: choice.dataset.level }); return; }
         const play = event.target.closest('[data-play]')?.dataset.play;
         if (play) {
             try {
@@ -252,12 +267,13 @@ export function mountUI(director, context, doc = document) {
             const task = director.perform(action === 'story-end' ? 'end-major' : action);
             refresh();
             const done = await task;
+            if (done === null) { refresh(); return; }
             if (director.state()?.owner !== owner) { refresh(); return; }
             const state = director.state();
             if (action === 'story-index' && !done) { refresh(); return; }
             notice = done ? (action === 'story-index' ? '剧情索引已完整保存。' : action === 'story-end' ? '当前剧情已结束，等待再次投掷。' : action === 'roll' ? '随机事件已准备，将在下一次正常生成时生效。' : '事件池已更新。')
                 : state?.poolGenerated && !state.eventPool.length && !state.discussion.guide && !state.refillStopped
-                    ? '事件池已用完，请等待更新回合，或手动更新事件池。' : '本次未准备新事件；正常聊天可继续。';
+                    ? '本轮没有剩余候选，可以手动更新事件池。' : '本次未准备新事件；正常聊天可继续。';
         } catch (e) { director.fail(e); }
         refresh();
     };

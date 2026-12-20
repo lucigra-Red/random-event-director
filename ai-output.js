@@ -1,16 +1,22 @@
 import { GenerationError, readGenerationText } from './generation-errors.js';
 import { generationLimit } from './request-limits.js';
 import { presetCopy } from './preset-adaptation.js';
+import { indexHeaderText } from './headers.js';
 import { directorReminder } from './presets.js';
 
 const jobs = new WeakMap();
 export const reports = new WeakMap();
+const indexExample = [
+    { i:0,c:0 }, { i:1,c:4,k:'storyline',p:'第二卷',r:[2] }, { i:2,c:1,n:'名字',a:['称呼'] },
+    { i:3,c:5,k:'item' }, { i:4,c:5,k:'skill' }, { i:5,c:5,k:'mechanism' }, { i:6,c:-1 },
+];
+const indexTypes = { storyMode:'structured', characterMode:'fixed', creativeMode:'plot' };
 const examples = {
     adapt: { exclude: [1,3] },
-    chat: { reply:'自然的聊天回复', summary:'本次讨论方向' },
-    index: { entries:[{ i:0,c:1,n:'名字' }] },
-    indexTypes: { storyMode:'structured', characterMode:'fixed' },
-    finalIndex: { entries:[{ i:0,c:1,n:'名字' }], storyMode:'structured', characterMode:'fixed' },
+    chat: { reply:'自然的聊天回复', summary:'本次剧情构想' },
+    index: { entries:indexExample },
+    indexTypes,
+    finalIndex: { entries:indexExample, ...indexTypes },
     unlock: { allowed:[{ id:1,quotes:['本局正文的逐字证据'] }] },
 };
 const labels = { pool:'事件池生成', instant:'即时投掷', guide:'方向事件', story:'黄昏剧情', doupo:'斗破剧情',
@@ -19,7 +25,7 @@ const labels = { pool:'事件池生成', instant:'即时投掷', guide:'方向�
 export function finalInstruction(kind, state, count = state.targetCount) {
     const event = {id:'evt_001', title:'标题', summary:'简介', type:'social',severity:'ordinary',weight:10,danger:false,content:'事件起因'};
     if (kind === 'doupo') event.nodeId = 0;
-    if (!state.storyMode && !state.progressionMode && kind !== 'instant') event.duration = 2;
+    if (['pool','guide','story','doupo'].includes(kind)) event.duration = state.storyMode ? 8 : state.progressionMode ? 4 : 2;
     if (kind === 'story' || kind === 'doupo' || event.duration) Object.assign(event,{core:'核心',development:'可选发展',closing:'收束方向'});
     const size = kind === 'guide' ? 3 : count;
     const amount = !examples[kind] && size ? 'events 数组必须恰好有 ' + size + ' 个不同候选。' : '';
@@ -41,8 +47,9 @@ export async function requestAI(d, ctx, messages, state, controller, timeout, ca
     if (!['diagnose','adapt'].includes(kind) && d.requireSetup && !d.requireSetup(ctx)) {
         throw new GenerationError('missing-preset', '请打开新手引导，配置副 AI 连接并选择酒馆预设和玩法。');
     }
-    const instruction = ['diagnose', 'refinement'].includes(kind) ? '' : finalInstruction(kind, state, count);
-    const reminder = ['pool', 'guide', 'story', 'instant'].includes(kind) ? directorReminder(state.directorPreset) : '';
+    const twilight = state.storyMode && state.doupoChoice !== 'on' && (kind === 'story' || kind === 'guide');
+    const instruction = twilight || ['diagnose', 'refinement'].includes(kind) ? '' : finalInstruction(kind, state, count);
+    const reminder = instruction && ['pool', 'guide', 'story', 'instant'].includes(kind) ? directorReminder(state.directorPreset) : '';
     const outbound = instruction ? [...messages, ...(reminder ? [{role:'system',content:reminder}] : []),
         {role:'system',content:instruction}] : messages;
     const config = d.connection?.read();
@@ -52,8 +59,9 @@ export async function requestAI(d, ctx, messages, state, controller, timeout, ca
     d.aiJobs.set(controller,job);
     const name = state.headerPreset?.nativePresetName;
     const copy = kind === 'refinement' ? null : presetCopy(ctx, name);
-    const applied = !['index','finalIndex','indexTypes','unlock','adapt','diagnose'].includes(kind);
-    const skip = new Set(copy?.adaptation?.excluded);
+    const indexing = ['index','finalIndex','indexTypes'].includes(kind);
+    const applied = !['unlock','adapt','diagnose'].includes(kind);
+    const skip = new Set(copy?.adaptation?.revision === copy?.revision ? copy?.adaptation?.excluded : []);
     const limit = generationLimit(state,controller,timeout,cancel);
     try {
         d.trace('副 AI 请求','info',label + ' · 正在等待副 AI 返回。',{ finalChars: outbound.reduce((sum, message) => sum + (message.content?.length || 0), 0) },state.owner,'');
@@ -64,10 +72,13 @@ export async function requestAI(d, ctx, messages, state, controller, timeout, ca
         d.trace('副 AI 返回','success',label + ' · 已收到响应。',{characters:chars},state.owner,'');
         if (!['diagnose', 'refinement'].includes(kind) && d.diagnostics?.enabled && typeof raw === 'string') {
             const safe = redactor(config?.apiKey);
-            const entries = (applied || kind === 'adapt' ? copy?.entries || [] : []).map((e,i)=>({
-                number:i+1, name:safe(e.name), status: !applied ? '仅作审查资料' : skip.has(i) ? '已排除' : '启用',
-                ...(applied && skip.has(i) ? {} : {content:safe(e.content)}),
-            }));
+            const entries = (applied || kind === 'adapt' ? copy?.entries || [] : []).map((e,i) => {
+                const entry = { number:i+1, name:safe(e.name) };
+                if (applied && skip.has(i)) return { ...entry, status:'已排除' };
+                const content = indexing ? indexHeaderText(e.content, ctx) : e.content;
+                if (indexing && !content.trim()) return { ...entry, status:'已排除' };
+                return { ...entry, status:applied ? '启用' : '仅作审查资料', content:safe(content) };
+            });
             jobs.set(controller, { owner:state.owner, label, kind, raw:safe(raw), chars, elapsed:Date.now()-start,
                 instruction, revision:copy?.revision, name:entries.length ? name : '', entries, endpoint:config?.endpoint });
         }

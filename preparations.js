@@ -13,7 +13,7 @@ export class Preparations {
         const matches = job => job?.key === key && job.metadata === metadata && job.epoch === d.epoch;
         // An automatic check can finish synchronously without starting a request.
         // Do not let that no-op swallow a manual refresh in the same turn.
-        if (matches(this.active) && (!manual || this.active.manual || d.fill || d.discussion?.guideTask))
+        if (matches(this.active) && (!manual || this.active.manual || d.fill))
             return this.active.promise;
         const queued = this.waiting.find(matches);
         if (queued) {

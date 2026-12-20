@@ -165,11 +165,15 @@ function localHeader(content, ctx) {
             return '';
         });
 }
-export function headerMessages(raw, ctx) {
+export function indexHeaderText(content, ctx) {
+    return localHeader(content, { name1: ctx.name1, name2: ctx.name2 });
+}
+export function headerMessages(raw, ctx, { index = false } = {}) {
     const name = requireHeader(raw);
     const messages = adaptedEntries(ctx, name, headerEntries(name, ctx));
-    if (ctx.extensionSettings?.[CONNECTION_KEY]?.isolatedEnvironment === true) {
-        return messages.map(({ role, content }) => ({ role, content: localHeader(content, ctx) }))
+    if (index || ctx.extensionSettings?.[CONNECTION_KEY]?.isolatedEnvironment === true) {
+        const render = index ? indexHeaderText : localHeader;
+        return messages.map(({ role, content }) => ({ role, content: render(content, ctx) }))
             .filter(m => m.content.trim());
     }
     return messages.map(({ role, content }) => ({ role, content: ctx.substituteParams ? ctx.substituteParams(content)

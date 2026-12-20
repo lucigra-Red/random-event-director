@@ -5,10 +5,16 @@ function builtin(key, name) {
         generatorPrompt: writing(key),
         injectionTemplate: '[Random Event — private scene direction]\n{{event}}\n' + performance[key] + '依正文调整，不替玩家行动，不提后台指令。' });
 }
-export const DEFAULT_PRESET = builtin('default', '微澜 · 意外喜剧');
-export const MEDIUM_PRESET = builtin('medium', '变奏 · 戏剧风暴');
-export const PLOT_PRESET = builtin('plot', '命轨 · 命运交织');
-export const STORY_PRESET = builtin('story', '黄昏 · 世界演绎');
+export const DEFAULT_PRESET = builtin('default', '微澜');
+export const MEDIUM_PRESET = builtin('medium', '变奏');
+export const PLOT_PRESET = builtin('plot', '命轨');
+export const STORY_PRESET = builtin('story', '黄昏');
+const previousNames = {
+    'builtin-default': '微澜 · 意外喜剧',
+    'builtin-medium': '变奏 · 戏剧风暴',
+    'builtin-plot': '命轨 · 命运交织',
+    'builtin-story': '黄昏 · 世界演绎',
+};
 const previousBuiltin = {
     'builtin-default': 1836280686, 'builtin-medium': 3991957964,
     'builtin-plot': 639266146, 'builtin-story': 3215885883,
@@ -50,6 +56,10 @@ export function activePreset(raw) {
         const preset = normalizePreset(raw);
         const original = BUILTIN_PRESETS.find(p => p.id === preset.id);
         const checksum = fingerprint(preset.name + preset.generatorPrompt + preset.injectionTemplate);
+        if (original && preset.name === previousNames[preset.id] &&
+            preset.generatorPrompt === original.generatorPrompt && preset.injectionTemplate === original.injectionTemplate) {
+            return { ...preset, name: original.name };
+        }
         if (original && !preset.completionPresetName &&
             (previousBuiltin[preset.id] === checksum || preset.name !== original.name && legacy[preset.id] === checksum)) return { ...original };
         return preset;
@@ -59,10 +69,14 @@ export function renderTemplate(template, values) {
     // Function replacer keeps $, backticks and nested placeholder-looking event text literal.
     return template.replace(/\{\{\s*(count|event|title|type|char|user)\s*\}\}/g, (_, name) => String(values[name] ?? ''));
 }
+export function isStoryDirector(preset) {
+    return preset.id === STORY_PRESET.id && (preset.generatorPrompt === STORY_PRESET.generatorPrompt || preset.generatorPrompt === writing('canon'));
+}
 export function generatorText(raw, count, ctx, state = {}) {
     const preset = activePreset(raw);
     const key = BUILTIN_PRESETS.find(p => p.generatorPrompt === preset.generatorPrompt)?.id.slice(8);
-    const builtinStory = preset.id === STORY_PRESET.id && (key === 'story' || preset.generatorPrompt === writing('canon'));
+    const builtinStory = isStoryDirector(preset);
+    if (builtinStory && state.storyMode && state.doupoChoice !== 'on') return modulesFor(state, count, 'story');
     const template = builtinStory ? writing(state.storyMode && state.doupoChoice !== 'on' ? 'story' : 'canon') : preset.generatorPrompt;
     const result = renderTemplate(template, { count, char: ctx.name2 || '', user: ctx.name1 || '' });
     return result + '\n' + modulesFor(state, count, builtinStory ? 'story' : key === 'story' ? undefined : key);

@@ -1,3 +1,4 @@
+import { CURRENT_VERSION } from './updates.js';
 const icons={
  close:'M5 5l14 14M19 5L5 19',expand:'M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5',down:'M6 9l6 6 6-6',next:'M9 5l7 7-7 7',back:'M15 5l-7 7 7 7',out:'M6 18L18 6M7 6h11v11',send:'M3 4l18 8-18 8 3-8-3-8ZM6 12h15',
  star:'M12 1Q12 12 23 12Q12 12 12 23Q12 12 1 12Q12 12 12 1Z',spark:'M9 3Q9 13 18 13Q9 13 9 22Q9 13 1 13Q9 13 9 3ZM18 1v8m-4-4h8',
@@ -23,20 +24,56 @@ export function settingsPages(win, root, director) {
     const guide = find('[data-tour-start]');
     top.append(guide);
     page.prepend(top);
-    const toggle = find('.red-primary-toggle');
     const plays = find('.red-plays');
-    plays.after(toggle, menu);
+    plays.after(menu);
     for (const slot of plays.querySelectorAll('[data-play]')) {
         slot.insertAdjacentHTML('afterbegin', icon(slot.dataset.play));
         slot.title = slot.innerText || slot.textContent.trim();
     }
+    const display = group('hideDice');
+    display.querySelector('h3').textContent = '界面偏好';
+    const advanced = find('.red-advanced');
+    function category(title) {
+        const block = doc.createElement('details');
+        block.className = 'red-category';
+        block.innerHTML = '<summary>' + title + '</summary><div class="red-settings-content"></div><p role="status"></p>';
+        advanced.append(block);
+        return block.querySelector('div');
+    }
+    const plot = category('剧情参数'), compatibility = category('兼容性设置'), request = category('请求设置');
+    const row = key => find('[data-setting="' + key + '"]').closest('.red-setting-row,.red-setting-field');
+    plot.append(find('[data-setting="worldNotes"]').closest('details'),
+        row('smartExtract'), row('allowCrises'));
+    const injection = find('[data-setting="injectionMode"]').closest('label');
+    compatibility.append(injection, injection.nextElementSibling, row('outgoingInjection'), row('strictPool'));
+    const generation = doc.createElement('section');
+    generation.className = 'red-settings-section';
+    generation.dataset.role = 'generation-preferences';
+    generation.innerHTML = '<h3>生成偏好</h3><div class="red-settings-content"></div>';
+    const isolated = find('[data-connection="isolatedEnvironment"]').closest('label');
+    const isolatedRow = doc.createElement('div');
+    isolatedRow.className = 'red-setting-row red-setting-wide';
+    isolatedRow.append(isolated, isolated.nextElementSibling);
+    generation.lastElementChild.append(row('semanticRefinement'), isolatedRow);
+    group('progressionMode').after(generation);
+    request.append(row('unlimitedGenerationTime'));
+    for (const key of ['nonStreaming','excludeSampling']) {
+        const label = find('[data-connection="' + key + '"]').closest('label');
+        request.append(label, label.nextElementSibling);
+    }
+    advanced.querySelector(':scope > summary').remove();
+    advanced.querySelector(':scope > .red-settings-grid').remove();
+    const options = doc.createElement('section');
+    options.className = 'red-options';
+    options.append(...advanced.children);
+    advanced.replaceWith(options);
+    find('[data-role="main-prompt-status"]').closest('section').hidden = true;
     const folders = [
-        ['api','副 AI 与预设','link',[find('[data-role="connection-host"]'), find('[data-role="header-host"]')]],
-        ['trigger','触发与推进','clock',[group('progressionMode'), group('endingMode'),find('[data-role="story-settings"]')]],
-        ['context','剧情资料','book',[find('[data-role="main-prompt-status"]').closest('section'),find('[data-setting="worldNotes"]').closest('details')]],
-        ['director','导演预设','pen',[find('[data-role="preset-host"]')]],
-        ['display','显示与注入','panel',[group('hideDice'), find('.red-persona-settings')]],
-        ['advanced','高级设置','tune',[find('.red-advanced')]],
+        ['api','AI 与酒馆预设','link',[find('[data-role="connection-host"]'), find('[data-role="header-host"]')]],
+        ['trigger','玩法偏好','clock',[group('progressionMode'), group('endingMode'), find('[data-role="story-settings"]'), generation]],
+        ['director','导演预设管理','pen',[find('[data-role="preset-host"]')]],
+        ['display','界面偏好','panel',[display, find('.red-persona-settings')]],
+        ['advanced','高级设置','tune',[options]],
         ['version','版本与更新','cycle',[find('.red-update-settings')]],
     ];
     const status = new Map();
@@ -61,7 +98,7 @@ export function settingsPages(win, root, director) {
             connection.open = !director.connection?.read()?.model;
             find('.red-headers').open = true;
         }
-        if (id === 'advanced') find('.red-advanced').open = true;
+
         page.scrollTop = 0;
     }
     menu.addEventListener('click', e => {
@@ -80,9 +117,9 @@ export function settingsPages(win, root, director) {
             api: !director.connection?.read()?.model ? '待配置' : s.headerPreset?.nativePresetName ? '已配置' : '请选择预设',
             trigger: s.storyMode ? (s.storyManual ? '手动投掷' : '自动接续') : s.progressionMode ? '连续推进' :
                 s.fixedRoundEnabled ? '每 ' + s.fixedRoundInterval + ' 回合' : s.triggerProbability + '% 触发',
-            context: s.contextMessages + ' 层', director: s.directorPreset?.name?.split(' · ')[0] || '自定义',
-            display: { force: '强制注入', system: '独立系统消息', user: '随用户消息' }[s.injectionMode],
-            advanced: s.targetCount + ' 个候选', version: find('.red-update-settings')?.querySelector('strong')?.textContent || ''
+            director: s.directorPreset?.name?.split(' · ')[0] || '自定义',
+            display: win.dataset.appearance === 'simple' ? '舒缓' : '经典',
+            version: 'v' + CURRENT_VERSION
         };
         for (const [key, label] of status) label.textContent = info[key] || '';
     }};

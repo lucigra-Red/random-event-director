@@ -25,7 +25,7 @@ export function placeWidget(element, preferred, { constrain = true } = {}) {
 }
 
 // A short tap still clicks. Only a real drag suppresses its following synthetic click.
-export function makeDraggable(element, handle, { canDrag = () => true, ignoreButtons = true, constrain = () => true } = {}) {
+export function makeDraggable(element, handle, { canDrag = () => true, ignoreButtons = true, constrain = () => true, onMove } = {}) {
     let drag = null, suppressClick = false;
     const start = event => {
         if (event.isPrimary === false || (event.button != null && event.button !== 0) || !canDrag()
@@ -41,6 +41,7 @@ export function makeDraggable(element, handle, { canDrag = () => true, ignoreBut
         if (!drag.moved && Math.hypot(x, y) < 6) return;
         drag.moved = true; suppressClick = true;
         placeWidget(element, { left: drag.left + x, top: drag.top + y }, { constrain: constrain() });
+        onMove?.(element.getBoundingClientRect());
     };
     const end = event => {
         if (!drag || event.pointerId !== drag.pointer) return;

@@ -117,7 +117,6 @@ export function install(host = globalThis.SillyTavern, doc = globalThis.document
         }
     }
     const interceptor = (_chat, _size, _abort, type) => {
-        // Synchronous, bounded work only. Never wait for the secondary AI or abort the host.
         try { director.intercept(type); } catch (e) { director.trace('注入异常', 'error', errorCategory(e)); director.clear(); director.fail(e); }
     };
     globalThis.randomEventDirectorInterceptor = interceptor;
