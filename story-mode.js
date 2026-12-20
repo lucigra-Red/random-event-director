@@ -202,7 +202,7 @@ export class StoryMode {
                     {role:'system',content:'斗破联动：只从上述已解锁节点引出可持续展开的剧情。每项增加整数 nodeId。原著结局不可直接写成已发生。若无合适节点，以 nodeId 0 写本局眼前原创的小目标、打听消息或准备资源，不引入任何原著节点或跳过前置。不得把准备写成已经取得物品或完成门槛。沿用所选导演预设的风格，输出 events 数组。'});
                 const rule = crisisRule(messages, s, d.rng, [], avoid);
                 const raw = await send(messages, 'doupo');
-                const events = d.readEvents(controller,raw,count,messages,s,{...rule, allowedNodes:allowedIds});
+                const events = d.readEvents(controller,raw,count,messages,s,{...rule, allowedNodes:allowedIds, excluded: new Set(avoid ? [avoid.content] : [])});
                 for (const e of events) delete e.castNote;
                 if (!this.current(ctx,s,epoch,controller.signal)) return false;
                 if (progressKey(ctx,s) !== m.key) throw new GenerationError('context-changed', '本局正文已变化，请重新核对剧情前置');
@@ -229,7 +229,9 @@ export class StoryMode {
             addPlotBrief(messages, s.discussion.guide);
             const rule = crisisRule(messages, s, d.rng, [], avoid);
             const response = await send(messages);
-            const events = d.readEvents(controller, response, count, messages, s, rule);
+            const events = d.readEvents(controller, response, count, messages, s, {
+                ...rule, excluded: new Set(avoid ? [avoid.content] : []),
+            });
             for (const event of events) {
                 if (s.storyIndex?.characterMode === 'fixed') delete event.castNote;
             }

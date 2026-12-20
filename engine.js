@@ -429,9 +429,11 @@ export class Director {
         if (s.storyMode) {
             const reading = failure.target === 'story-index';
             return this.story.prepare({ replace: true, manual: true, rebuild: reading, indexOnly: reading,
-                draw: !!failure.draw, reroll: !!failure.reroll });
+                draw: !!failure.draw, reroll: !!failure.reroll,
+                avoid: failure.reroll ? s.pendingEvent?.event : undefined });
         }
         if (failure.target === 'instant') return this.rollInstant({ refresh: true, draw: failure.draw ?? true });
+        if (failure.target === 'pool' && failure.draw && s.pendingEvent && !this.runningEvent(s)) return this.regeneratePool();
         const draw = !!failure.draw;
         const done = failure.target === 'guide' && s.discussion.guide
             ? await this.discussion?.prepareGuide({ draw }) : await this.refill(true, { draw });
@@ -816,7 +818,7 @@ export class Director {
         this.trace('持续事件开始', 'success', '暂停自动抽取与刷新，从有效回复开始计时。', { duration });
         return true;
     }
-    clearMajor(ctx, s, { restore = false, reason = '手动结束' } = {}) {
+    clearMajor(ctx, s, { restore = false, preservePool = false, reason = '手动结束' } = {}) {
         const major = s.majorEvent;
         if (!major) return false;
         this.cancelFill(); s.majorEvent = null;
@@ -828,10 +830,10 @@ export class Director {
         for (const cycle of Object.values(s.cycles)) if (cycle.majorId === major.id) {
             cycle.event = null; cycle.injection = ''; cycle.majorId = null; cycle.guideId = null;
         }
-        if (major.ordinary) {
+        if (major.ordinary || preservePool) {
             this.clear();
 
-            this.trace('普通事件结束', 'info', reason);
+            this.trace(major.ordinary ? '普通事件结束' : '重大事件结束', 'info', reason);
             this.save(ctx, s); return true;
         }
         const old = restore && major.previousPool;
@@ -919,7 +921,7 @@ export class Director {
         if (this.disposed || !s?.enabled || this.busy || this.fill) {
             this.trace('事件池生成', 'skip', '当前聊天未开启、主生成进行中或已有副 AI 请求；本次未生成。', {}, s?.owner, ''); return false;
         }
-        if (s.majorEvent && (s.majorEvent.started || !s.discussion.guide)) return false;
+        if (s.majorEvent && (s.majorEvent.started || (!s.discussion.guide && !(replace && draw && s.pendingEvent)))) return false;
         if (!replace && this.refillBlocked(s, 'pool')) {
             this.trace('事件池生成', 'skip', '上次事件生成失败，已停止自动生成，等待用户手动重试。', {}, s.owner, ''); return false;
         }
@@ -1628,9 +1630,7 @@ export class Director {
         if (!available.some(e => e.id !== s.pendingEvent?.event.id) || (!s.discussion.guide && this.poolExpired(ctx, s))) return false;
         if (s.progression && !s.progression.started) this.clearProgression(ctx, s, { preservePool: true, reason: '首次生效前重投' });
         if (s.majorEvent && !s.majorEvent.started) {
-            const currentPool = s.eventPool;
-            this.clearMajor(ctx, s, { restore: true, reason: '持续事件生效前重投' });
-            if (!s.majorEvent && currentPool.length) s.eventPool = currentPool;
+            this.clearMajor(ctx, s, { restore: true, preservePool: !!s.eventPool.length, reason: '持续事件生效前重投' });
         }
         this.discardPending(ctx, s);
         this.trace('重新投掷', 'info', '已废弃待用事件，从剩余候选中重新随机抽取；不提前生成事件池。');
@@ -1686,10 +1686,19 @@ export class Director {
         }
     }
     // Pool refresh preserves the selected event until the player rolls again.
-    regeneratePool() {
-        const s = this.state();
-        return !s?.storyMode && s?.diceMode === 'instant' && s.discussion.guide
-            ? this.rollInstant({ refresh: true, draw: false }) : this.refill(true);
+    async regeneratePool() {
+        const ctx = this.context(), s = this.state(ctx);
+        const pending = s?.pendingEvent;
+        if (!s?.storyMode && s?.diceMode === 'instant' && (pending || s.discussion.guide)) {
+            return this.rollInstant({ refresh: true, draw: !!pending });
+        }
+        if (!pending) return this.refill(true);
+        if (s.storyMode) {
+            return this.story.prepare({ replace: true, manual: true, draw: true, reroll: true, avoid: pending.event });
+        }
+        const ready = await this.refill(true, { draw: true, avoid: pending.event });
+        if (!ready || this.context().chatMetadata !== ctx.chatMetadata || this.state()?.pendingEvent !== pending) return false;
+        return this.reroll();
     }
     async rollNow({ enable = false, allowPrepare = true } = {}) {
         if (this.state()?.storyMode) return this.story.roll();
@@ -1750,7 +1759,9 @@ export class Director {
                 const response = await this.requestPoolAI(ctx, messages, settings, controller, '即时情境生成超时', '即时情境生成已取消', 'instant', settings.targetCount);
                 if (!current()) return false;
                 if (this.busy || instantContextKey(this.context()) !== contextKey) throw new GenerationError('context-changed', '准备期间聊天内容已变化');
-                candidates = this.readEvents(controller, response, settings.targetCount, messages, s);
+                const previous = refresh && draw ? s.pendingEvent?.event : null;
+                candidates = this.readEvents(controller, response, settings.targetCount, messages, s,
+                    previous ? { excluded: new Set([previous.content]) } : undefined);
             }
             if (guide) {
                 s.stagePoolGuideId = guide.id;

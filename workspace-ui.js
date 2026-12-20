@@ -623,7 +623,7 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         for (const cancel of cancelButtons) cancel.hidden = !preparing;
         window.querySelector('.red-pool-view .red-help').textContent = director.runningEvent(state)
             ? '更新前会请你确认。确认后结束当前事件，从新事件池重新投掷。'
-            : '更新成功后替换候选，保留已抽取事件。';
+            : '更新成功后，如果已有待用事件，会从新池抽取一个替换它。';
         const failure = state?.refillStopped ? state.generationFailure : null;
         const failed = Boolean(failure && !preparing && !actionRunning);
         const needsConfirmation = Boolean(pending && state.diceMode !== 'instant' && state.progressionMode && !state.pendingEvent.confirmed);
@@ -852,7 +852,7 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
             }
             eventNotice = replacing && done ? (current.pendingEvent?.confirmed === false ? '已投掷新事件，确认后开始推进。' : '新事件将在下一次回复时生效。')
                 : action === 'end-major' && done ? (current?.storyMode ? '当前剧情已结束，等待你再次投掷。' : '当前事件线已结束，恢复普通事件池。') : done ? (['prepare-pool', 'regenerate-pool'].includes(action)
-                    ? '事件池已更新，等待故事的下一幕。' : '')
+                    ? (current?.pendingEvent ? '事件池已更新，已抽取新事件。' : '事件池已更新。') : '')
                     : current?.poolGenerated && !current.eventPool.length && !current.discussion.guide && !current.refillStopped
                         ? '本轮没有剩余候选，可以手动更新事件池。' : '本次未启用新事件，请检查连接或稍后重试。';
         } catch (e) { if (!disposed && eventTask === token && director.state()?.owner === currentOwner) eventNotice = e.message; }
