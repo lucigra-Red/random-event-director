@@ -468,7 +468,9 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         const active = pending || state?.storyEpisode?.event || state?.majorEvent?.event
             || (state?.progression?.started && !state.progression.awaitingNext ? state.progression.event : null);
         const candidates = state?.eventPool || [];
-        const key = JSON.stringify([state?.owner, state?.storyMode, !!pending, active, candidates]);
+        const guideId = state?.discussion?.guide?.id;
+        const guidedPool = !!guideId && (state.storyMode ? state.storyPoolGuideId : state.stagePoolGuideId) === guideId;
+        const key = JSON.stringify([state?.owner, state?.storyMode, !!pending, active, candidates, guidedPool]);
         if (key === poolKey) return;
         poolKey = key; candidatePage = 0;
         const list = get('pool-list'), all = candidates;
@@ -497,7 +499,7 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
             for (const [i, event] of all.slice(first, first + 4).entries()) {
                 const detail = el('details'), summary = el('summary');
                 summary.append(el('i', String(first + i + 1).padStart(2,'0')), el('span', event.title));
-                if (first + i < guided.length) summary.append(el('small', '本次方向'));
+                if (guidedPool) summary.append(el('small', '本次方向'));
                 detail.append(summary, el('p', sceneDetail(event))); rows.append(detail);
             }
             list.append(rows);
