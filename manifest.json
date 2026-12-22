@@ -1,5 +1,5 @@
 {
-  "display_name": "随机事件导演",
+  "display_name": "初月",
   "loading_order": 20,
   "requires": [],
   "optional": [],
@@ -7,6 +7,6 @@
   "css": "style.css",
   "generate_interceptor": "randomEventDirectorInterceptor",
   "author": "Random Event Director contributors",
-  "version": "3.5.2",
+  "version": "3.6.0",
   "auto_update": false
 }

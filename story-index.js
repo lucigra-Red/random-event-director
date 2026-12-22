@@ -1,3 +1,4 @@
+import { validStyle } from './writing-style.js';
 import { storyTime } from './story-time.js';
 import { GenerationError } from './generation-errors.js';
 
@@ -104,7 +105,7 @@ world：剧情较少，重点是地区、势力、社会关系、世界规则等
 mechanism：以任务、晋升、成长、经营等可反复参与的完整玩法为主。有物品或技能目录、零散规则不足以选此项。
 character：主要写特定人物、经历、关系和个人处境。各批只有人物、没有既定剧情时选此项。
 creative：有基础设定，以上特征均不突出，留给玩家自由展开。
-只返回分类值，不输出导演名称或判断理由。`;
+同时在根对象用 writingStyle 推荐一种叙事文风。优先看原作和叙述气质：日系动漫、轻小说改编或重角色互动的校园恋爱用 novel（轻小说）；国内网文改编或强调连载转折的玄幻、修仙、都市等用 web（国内网文）；以任务、经营、探索等可玩目标为主用 game（游戏事件）；偏写实、平实生活或不确定时用 natural（自然叙事）。只返回字段值，不输出导演名称或判断理由。`;
 
 export function indexMessages(job, ids, last, headers = []) {
     const counts = {}, subtypeCounts = {};
@@ -118,7 +119,7 @@ export function indexMessages(job, ids, last, headers = []) {
     const data = { directory: directory(job.entries), previous_columns:['i','c','k','n','a','p','t'], previous, ...(last ? { counts, subtypeCounts } : {}),
         batch: ids.map(i => body(job.entries[i])) };
     const directive = ids.length ? [instructions, classification, last && finalInstructions].filter(Boolean).join('\n')
-        : finalInstructions + '\n本次根据已有索引返回三个分类字段，无需输出 entries。此前索引中 c 为 0 世界、1 人物、2 地点、3 势力、4 剧情、5 物品技能或机制、6 其他、-1 无效。k 为 history 历史、storyline 连续路线、potential 潜在线索、item 物品、skill 技能、mechanism 玩法机制。';
+        : finalInstructions + '\n本次根据已有索引返回三个分类字段及 writingStyle，无需输出 entries。此前索引中 c 为 0 世界、1 人物、2 地点、3 势力、4 剧情、5 物品技能或机制、6 其他、-1 无效。k 为 history 历史、storyline 连续路线、potential 潜在线索、item 物品、skill 技能、mechanism 玩法机制。';
     return [...headers, { role:'system', content: directive }, { role:'user', content: JSON.stringify(data) },
         { role:'system', content:'仅返回一个有效 JSON 对象。' }];
 }
@@ -169,6 +170,7 @@ export function acceptBatch(job, ids, output, last) {
     if (ids.length && !valid.length) throw invalid('本批没有可识别的条目编号与分类');
     job.rows.push(...valid);
     if (last) {
+        if (validStyle(output?.writingStyle)) job.writingStyle = output.writingStyle;
         for (const [key, names] of Object.entries({ storyMode: plotNames, characterMode: castNames, creativeMode: creativeNames })) {
             const value = clean(output?.[key]);
             if (Object.hasOwn(names, value)) job[key] = value;
@@ -201,7 +203,7 @@ export function finishIndex(job) {
         job.rows = []; job.done = 0;
         throw invalid('卡内没有识别到可用的故事资料。');
     }
-    return { version:3, storyMode:job.storyMode, characterMode:job.characterMode, creativeMode:job.creativeMode, materials,
+    return { version:3, storyMode:job.storyMode, characterMode:job.characterMode, creativeMode:job.creativeMode, writingStyle:job.writingStyle || 'natural', materials,
         total:job.entries.length, builtAt:Date.now() };
 }
 export function indexProgress(s, task) {

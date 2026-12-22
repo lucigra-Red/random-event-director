@@ -1,5 +1,6 @@
 import { episodeLength } from './major-events.js';
 import { checked } from './ai-output.js';
+import { rememberInspiration } from './inspiration.js';
 import { choose, KEY, poolPrompt } from './engine.js';
 import { GenerationError } from './generation-errors.js';
 import { crisisRule, addPlotBrief } from './crises.js';
@@ -194,13 +195,13 @@ export class StoryMode {
                 const {text, plan} = await d.directorScene(ctx, s, controller.signal, reference);
                 const messages = poolPrompt(ctx,s,count,text,plan);
                 requestReading(messages, plan);
-                const history = this.historyMessage(ctx);
+                const history = this.historyMessage(ctx, s);
                 if (history) messages.push(history);
                 const sources = allowed.map(x => ({ ...x, 原著参考: m.plots.get(x.id)?.slice(0,2400) }));
                 addPlotBrief(messages, s.discussion.guide);
                 messages.push({role:'user',content:JSON.stringify({已解锁节点:sources,设定:m.setting})},
                     {role:'system',content:'斗破联动：只从上述已解锁节点引出可持续展开的剧情。每项增加整数 nodeId。原著结局不可直接写成已发生。若无合适节点，以 nodeId 0 写本局眼前原创的小目标、打听消息或准备资源，不引入任何原著节点或跳过前置。不得把准备写成已经取得物品或完成门槛。沿用所选导演预设的风格，输出 events 数组。'});
-                const rule = crisisRule(messages, s, d.rng, [], avoid);
+                const rule = crisisRule(messages, s, d.rng, [], avoid, count);
                 const raw = await send(messages, 'doupo');
                 const events = d.readEvents(controller,raw,count,messages,s,{...rule, allowedNodes:allowedIds, excluded: new Set(avoid ? [avoid.content] : [])});
                 for (const e of events) delete e.castNote;
@@ -210,7 +211,8 @@ export class StoryMode {
 
                 s.storyPoolReferenceKey = m.key; s.storyReferenceLabel = '斗破 · 本局剧情'; s.storyPoolDate = '';
                 s.doupoAllowed = [...allowedIds];
-                s.eventPool = events; s.poolGenerated = true; s.eventPoolGenerationTurn = ctx.chat.length;
+                s.poolScene = events.scene ?? null; s.eventPool = events; s.poolGenerated = true; s.eventPoolGenerationTurn = ctx.chat.length;
+                rememberInspiration(messages);
                 s.generationFailure = null; s.refillStopped = false;
                 d.trace('斗破前置核对','info',`就近核对 ${m.nearby.length} 个节点，放行 ${allowed.length} 个。`,{},s.owner,'');
                 return this.commitPool(ctx, s, shouldSelect, reroll);
@@ -227,7 +229,7 @@ export class StoryMode {
                 return !shouldSelect || this.select(ctx, s, reroll);
             }
             addPlotBrief(messages, s.discussion.guide);
-            const rule = crisisRule(messages, s, d.rng, [], avoid);
+            const rule = crisisRule(messages, s, d.rng, [], avoid, count);
             const response = await send(messages);
             const events = d.readEvents(controller, response, count, messages, s, {
                 ...rule, excluded: new Set(avoid ? [avoid.content] : []),
@@ -243,7 +245,8 @@ export class StoryMode {
             s.storyPoolReferenceKey = referenceKey.startsWith('date:') ? 'date:' + s.storyDate : referenceKey;
             s.storyReferenceKey = s.storyPoolReferenceKey;
             s.storyReferenceLabel = referenceKey.startsWith('date:') ? s.storyDate : referenceLabel;
-            s.eventPool = events; s.poolGenerated = true;
+            s.poolScene = events.scene ?? null; s.eventPool = events; s.poolGenerated = true;
+            rememberInspiration(messages);
             s.eventPoolGenerationTurn = ctx.chat.length; s.poolFocusId = `story:${referenceKey}`;
             s.refillStopped = false; s.generationFailure = null; s.error = '';
 
@@ -277,7 +280,7 @@ export class StoryMode {
         const event = choose(s.eventPool, this.d.rng);
         if (reroll && s.storyEpisode) {
             delete s.lastEventTurn;
-            this.finishHistory(ctx, s.storyEpisode, '已重投');
+            this.finishHistory(ctx, s, '已重投');
             this.detach(s);
         }
         s.nextStoryPool = false;
@@ -299,43 +302,76 @@ export class StoryMode {
         for (const cycle of Object.values(s.cycles)) if (id && cycle.storyId === id) { cycle.event = null; cycle.injection = ''; cycle.storyId = null; }
     }
     clear(ctx, s, reason = '手动结束剧情', discardPool = true) {
-        const episode = s.storyEpisode;
-        this.finishHistory(ctx, episode, reason === '手动结束剧情' ? '已手动结束' : '已结束');
+        this.finishHistory(ctx, s, reason === '手动结束剧情' ? '已手动结束' : '已结束');
         this.d.cancelFill(); this.detach(s);
         if (discardPool) { s.eventPool = []; s.poolGenerated = false; s.storyPoolGuideId = null; }
         s.nextStoryPool = false;
         s.refillAttempt = null; s.refillStopped = false; s.generationFailure = null; s.error = '';
         this.d.trace('剧情引导结束', 'info', reason, { storyTime: s.storyDate }, s.owner, ''); this.d.save(ctx, s);
     }
-    recordHistory(episode, message, status = '进行中') {
+    history(ctx, s) {
+        if (Array.isArray(s.eventHistory)) return s.eventHistory;
+        // Migrate legacy message extras only when history is actually used.
+        const rows = [];
+        for (const [floor, message] of ctx.chat.entries()) {
+            const marker = message?.extra?.[KEY], row = marker?.storyHistory;
+            if (!row?.id || message.is_user || message.is_system) continue;
+            const { id, title, core, source, status } = row;
+            rows.push({ id, title, core, source, status, floor, key: marker.cycleKey, swipe: message.swipe_id });
+        }
+        s.eventHistory = rows;
+        return rows;
+    }
+    recordHistory(ctx, s, episode, floor, status) {
         const { title, core, content } = episode.event;
         const record = { id: episode.id, title, core: core || content,
-            direction: content, source: episode.event.doupoNode || episode.source || episode.reference, status };
-        this.writeHistory(message, record);
+            source: episode.event.doupoNode || episode.source || episode.reference, status };
+        this.writeHistory(ctx, s, floor, record);
         return record;
     }
-    writeHistory(message, record) {
-        message.extra ||= {};
-        message.extra[KEY] = { ...message.extra[KEY], storyHistory: record };
-        const swipe = message.swipe_info?.[message.swipe_id];
-        if (swipe) {
-            swipe.extra ||= {};
-            swipe.extra[KEY] = { ...swipe.extra[KEY], storyHistory: record };
-        }
+    writeHistory(ctx, s, floor, record) {
+        const message = ctx.chat[floor];
+        const rows = this.history(ctx, s);
+        const row = { ...record, floor, key: message?.extra?.[KEY]?.cycleKey, swipe: message?.swipe_id };
+        const existing = rows.findIndex(item => item.floor === floor && (item.swipe ?? 0) === (row.swipe ?? 0));
+        for (const item of rows) if (item.floor === floor) item.hidden = true;
+        if (existing < 0) rows.push(row);
+        else rows[existing] = row;
     }
-    finishHistory(ctx, episode, status) {
+    finishHistory(ctx, s, status) {
+        const episode = s.storyEpisode;
         if (!episode) return;
-        const message = ctx.chat.findLast(row => row.extra?.[KEY]?.storyHistory?.id === episode.id);
-        if (message) this.writeHistory(message, { ...message.extra[KEY].storyHistory, status });
+        const row = this.history(ctx, s).findLast(item => item.id === episode.id && !item.hidden);
+        if (row) row.status = status;
     }
-    historyMessage(ctx) {
-        // The active chat's retained replies also define the history of a branch.
-        const history = new Map();
+    reconcileHistory(ctx, s, reason, id) {
+        if (!s.eventHistory?.length) return;
+        if (reason === 'swipe') {
+            const message = ctx.chat[id];
+            for (const row of s.eventHistory) {
+                if (row.floor === id) row.hidden = (row.swipe ?? 0) !== (message?.swipe_id ?? 0);
+            }
+            return;
+        }
+        // Native deletion events carry the new length, not the removed index.
+        const positions = new Map();
         for (const [floor, message] of ctx.chat.entries()) {
-            if (message.is_user || message.is_system || !message.mes?.trim()) continue;
-            const row = message.extra?.[KEY]?.storyHistory;
-            if (!row?.id) continue;
-            history.set(row.id, { ...row, floor: history.get(row.id)?.floor ?? floor });
+            const key = message.extra?.[KEY]?.cycleKey;
+            if (key) positions.set(key, floor);
+        }
+        s.eventHistory = s.eventHistory.filter(row => {
+            if (positions.has(row.key)) row.floor = positions.get(row.key);
+            const message = ctx.chat[row.floor];
+            if (!message || message.is_user || message.is_system) return false;
+            const key = message.extra?.[KEY]?.cycleKey;
+            return !key || !row.key || key === row.key;
+        });
+    }
+    historyMessage(ctx, s) {
+        const history = new Map();
+        for (const row of this.history(ctx, s)) {
+            if (row.hidden) continue;
+            history.set(row.id, { ...row, floor: history.get(row.id)?.floor ?? row.floor });
         }
         if (!history.size) return null;
         const oneLine = value => String(value || '').replace(/\s+/g, ' ').replace(/｜/g, '∣').trim();

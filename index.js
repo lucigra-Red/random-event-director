@@ -1,4 +1,4 @@
-import { Director, uuid, KEY, DEFAULT_SETTINGS_KEY, hasV3Data } from './engine.js';
+import { Director, uuid, KEY, DEFAULT_SETTINGS_KEY, hasV3Data, chatIdentity } from './engine.js';
 import { PresetLibrary } from './presets.js';
 import { HeaderLibrary } from './headers.js';
 import { ConnectionSettings } from './connections.js';
@@ -12,6 +12,7 @@ import { placeEventInMessages } from './outgoing-injection.js';
 import { forcePayload, installRequestTrace } from './request-trace.js';
 import { installTavernHelperTrace } from './tavern-helper-trace.js';
 import { PromptPreview } from './main-prompt.js';
+import { EventArchive } from './event-archive.js';
 
 const PROMPT_KEY = 'random_event_director_one_turn';
 const INSTANCE_KEY = '__randomEventDirectorV1';
@@ -27,7 +28,7 @@ function initializeSettings(ctx) {
     const alreadyV3 = hasV3Data(defaults) || hasV3Data(chat) || settings.random_event_director_preset_copies_v1
         || settings.random_event_director_preset_adaptations_v1 || settings.random_event_director_tour_step;
     // Without version evidence, defer shared preferences until a chat is opened.
-    if (!alreadyV3 && !defaults && !chat && !settings.random_event_director_headers_v1 && !ctx.chatId && !ctx.getCurrentChatId?.()) return;
+    if (!alreadyV3 && !defaults && !chat && !settings.random_event_director_headers_v1) return;
     if (!hasV3Data(defaults)) delete settings[DEFAULT_SETTINGS_KEY];
     if (!alreadyV3) {
         delete settings.random_event_director_headers_v1;
@@ -46,7 +47,6 @@ export function install(host = globalThis.SillyTavern, doc = globalThis.document
     const context = () => host.getContext();
     const ctx = context(), bus = ctx.eventSource, events = ctx.eventTypes;
     if (!bus?.on || !events?.GENERATION_STARTED || !ctx.setExtensionPrompt) throw new Error('酒馆缺少生成事件或隐藏提示词接口');
-    initializeSettings(ctx);
     let ui, requestTrace, injectionActive = false;
     const diagnostics = new Diagnostics(context);
     const presets = new PresetLibrary({ storage: () => context().extensionSettings,
@@ -64,6 +64,7 @@ export function install(host = globalThis.SillyTavern, doc = globalThis.document
     }, presets, headers, connection, diagnostics,
         inject: text => {
             const current = context(), wasActive = injectionActive;
+            if (!text && !wasActive && !current.extensionPrompts?.[PROMPT_KEY]?.value) return;
             try { current.setExtensionPrompt(PROMPT_KEY, text, 1, 0, false, 0); }
             catch (e) { director.trace(text ? '写入扩展提示词' : '清除扩展提示词', 'error', '酒馆的 setExtensionPrompt 接口抛出异常。'); throw e; }
             injectionActive = Boolean(text);
@@ -79,15 +80,24 @@ export function install(host = globalThis.SillyTavern, doc = globalThis.document
         },
         persist: snapshot => snapshot.saveMetadata(), changed: () => ui?.refresh(),
         log: (...args) => console.warn(...args) });
+    const snapshot = current => ({ owner: chatIdentity(current), metadata: current.chatMetadata });
+    // A late installation may find an already loaded chat. During autoload the
+    // host can expose the file name with empty metadata before any rows arrive.
+    director.loadedChat = ctx.chatMetadata?.integrity || ctx.chat?.length
+        ? snapshot(ctx) : { owner: null, metadata: null };
+    director.archive = new EventArchive(director, KEY);
+    if (!director.chatLoading(ctx)) initializeSettings(ctx);
+    const active = () => director.run || director.busy ? !director.chatLoading() : director.viewState()?.enabled;
     new Discussion(director);
     const promptPreview = new PromptPreview(director, context);
     director.readMainPrompt = (...args) => promptPreview.read(...args);
     const helperTrace = installTavernHelperTrace({ context, doc, record: (...args) => director.trace(...args) });
     diagnostics.refreshScripts = () => helperTrace.query();
     requestTrace = installRequestTrace({ context, helperTrace, getEvent: () => {
-        const state = director.state(), run = director.run;
+        const state = director.viewState(), run = director.run;
+        if (!state?.enabled) return null;
         if (state?.forceInjection && run && !run.cycleKey && !run.completed && !run.stopped) director.intercept(run.type);
-        return director.forcedEvent();
+        return director.forcedEvent(state);
     },
         onTransport: (...args) => director.transport(...args), record: (...args) => director.trace(...args) });
     const bindings = [], outgoingBindings = [];
@@ -117,23 +127,42 @@ export function install(host = globalThis.SillyTavern, doc = globalThis.document
         }
     }
     const interceptor = (_chat, _size, _abort, type) => {
+        if (!director.run || director.chatLoading()) return;
         try { director.intercept(type); } catch (e) { director.trace('注入异常', 'error', errorCategory(e)); director.clear(); director.fail(e); }
     };
     globalThis.randomEventDirectorInterceptor = interceptor;
-    const refreshUI = () => { if (!ui) ui = mountUI(director, context, doc); ui?.refresh(); };
-    listen('APP_READY', () => { initializeSettings(context()); director.restoreTrack(); refreshUI(); rearmOutgoing(); });
-    const onChat = () => { initializeSettings(context()); director.switchChat(); refreshUI(); };
+    const refreshUI = () => { if (!ui) ui = mountUI(director, context, doc); else ui.refresh(); };
+    let lastLoad;
+    function onChat() {
+        const current = context(), next = snapshot(current);
+        const stored = current.chatMetadata?.[KEY], length = current.chat?.length;
+        if (lastLoad && lastLoad.owner === next.owner && lastLoad.metadata === next.metadata
+            && lastLoad.stored === stored && lastLoad.length === length) return;
+        director.loadedChat = next;
+        lastLoad = { ...next, stored, length };
+        if (!director.chatLoading(current)) initializeSettings(current);
+        director.switchChat();
+        if (!ui) refreshUI();
+    }
+    // APP_READY can precede the response to /api/chats/get. Only chat events
+    // may acknowledge a new owner or a replacement metadata object.
+    listen('APP_READY', () => {
+        const current = context();
+        if (!director.chatLoading(current)) initializeSettings(current);
+        if (!ui) refreshUI();
+        rearmOutgoing();
+    });
     listen('CHAT_CHANGED', onChat);
     listen('CHAT_LOADED', onChat);
-    listen('GENERATION_STARTED', (...args) => { director.start(...args); rearmOutgoing(); ui?.refresh(); });
-    listen('GENERATION_STOPPED', (...args) => { director.stop(false, eventGenerationType(args)); ui?.refresh(); });
-    listen('GENERATION_ENDED', (...args) => { director.end(eventGenerationType(args)); ui?.refresh(); });
-    listen('MESSAGE_RECEIVED', (...args) => director.receive(...args));
-    listen('MESSAGE_EDITED', id => director.invalidate('edit', id));
-    listen('MESSAGE_DELETED', id => director.invalidate('delete', id));
-    listen('MESSAGE_SWIPED', id => director.invalidate('swipe', id));
-    listen('MESSAGE_SWIPE_DELETED', id => director.invalidate('swipe', id));
-    const userStop = event => { if (event.target?.closest?.('#mes_stop')) {
+    listen('GENERATION_STARTED', (...args) => { if (!active()) return; director.start(...args); rearmOutgoing(); ui?.refresh(); });
+    listen('GENERATION_STOPPED', (...args) => { if (!active()) return; director.stop(false, eventGenerationType(args)); ui?.refresh(); });
+    listen('GENERATION_ENDED', (...args) => { if (!active()) return; director.end(eventGenerationType(args)); ui?.refresh(); });
+    listen('MESSAGE_RECEIVED', (...args) => active() && director.receive(...args));
+    listen('MESSAGE_EDITED', id => active() && director.invalidate('edit', id));
+    listen('MESSAGE_DELETED', id => active() && director.invalidate('delete', id));
+    listen('MESSAGE_SWIPED', id => active() && director.invalidate('swipe', id));
+    listen('MESSAGE_SWIPE_DELETED', id => active() && director.invalidate('swipe', id));
+    const userStop = event => { if (event.target?.closest?.('#mes_stop') && active()) {
         director.stop(true);
         ui?.refresh();
     } };
@@ -141,12 +170,12 @@ export function install(host = globalThis.SillyTavern, doc = globalThis.document
     function observeRequest(payload, dryRun, stage, final = false) {
         if (isSecondaryPayload(payload)) return;
         if (dryRun || payload?.dryRun === true) return;
-        const state = director.state(), run = director.run;
+        const state = director.viewState(), run = director.run;
         if (state?.enabled && state.forceInjection) {
             if (run && !run.cycleKey && !run.stopped && !run.completed && run.metadata === context().chatMetadata) {
                 try { director.intercept(run.type); } catch { /* Keep the selected event available to the transport fallback. */ }
             }
-            const current = director.forcedEvent();
+            const current = director.forcedEvent(state);
             if (!current?.injection) return;
             const changed = final && forcePayload(payload, current.injection);
             const check = inspectPrompt(payload, current.injection, current.event.content);
@@ -237,7 +266,7 @@ export function install(host = globalThis.SillyTavern, doc = globalThis.document
     if (!bus.makeLast) diagnostics.record('宿主兼容性', 'warn', '宿主没有监听顺序调整接口；发送前整理仍可运行，但无法确保排在后加载的扩展之后。', {}, { owner: null });
     rearmOutgoing();
     if (ctx.extensionPrompts?.[PROMPT_KEY]?.value) director.clear();
-    if (ctx.chatMetadata?.[KEY] && !hasV3Data(ctx.chatMetadata[KEY])) director.state(ctx);
+    if (!director.chatLoading(ctx)) director.archive.enter(ctx);
     refreshUI();
     function onPageHide(event) {
         // A cached page resumes with its existing plugin instance and event bindings.

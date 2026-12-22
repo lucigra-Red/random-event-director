@@ -19,7 +19,7 @@ const WORKSPACE_KEY = 'random_event_director_workspace_ui_v1';
 const WINDOW_SIZES = new Set(['small', 'medium', 'large']);
 const STORY_PROGRESS_DURATION = 7000;
 
-export function mountWorkspace(director, context, settings, settingsHost, doc = document) {
+export function mountWorkspace(director, context, settings, settingsHost, doc = document, refreshPanel = () => director.changed()) {
     doc.querySelector('#red_director_window')?.remove(); doc.querySelector('#red_director_entry')?.remove();
     doc.querySelector('#red_director_dice_dock')?.remove();
     doc.querySelector('#red_director_story_cue')?.remove();
@@ -60,7 +60,7 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
           </div>
         </div>
         <details class="red-event-info"><summary>最近触发 · <span data-window-role="event-recent"></span></summary><small class="red-event-footnote"></small></details>
-      </div><div class="red-pool-view" data-page="pool" hidden><div class="red-page-heading"><span class="red-eyebrow">当前聊天 · 可能剧透</span><h2>完整事件池</h2><p data-window-role="pool-count"></p><div class="red-window-actions"><button type="button" data-window="regenerate-pool">更新事件池</button></div></div><p class="red-help">更新成功后替换候选，保留已抽取事件。</p><p class="red-event-notice" data-window-role="pool-notice" role="status"></p><div data-window-role="pool-list"></div><button type="button" data-view="events">返回随机事件</button></div><div class="red-settings-view" data-page="settings" hidden><div class="red-page-heading"><span class="red-eyebrow">让初月更懂你的故事</span><h2>导演设置</h2><button type="button" class="menu_button" data-tour-start>新手引导</button></div><p class="red-settings-intro">配置副 AI、预设与随机事件。API 连接和预设库可共用，当前聊天的选择独立保存。</p></div><div class="red-diagnostics-view" data-page="logs" hidden></div>`;
+      </div><div class="red-pool-view" data-page="pool" hidden><div class="red-page-heading"><span class="red-eyebrow">当前聊天 · 可能剧透</span><h2>完整事件池</h2><p data-window-role="pool-count"></p><div class="red-window-actions"><button type="button" data-window="regenerate-pool">更新事件池</button></div></div><p class="red-help">更新成功后替换候选，保留已抽取事件。</p><p class="red-event-notice" data-window-role="pool-notice" role="status"></p><div data-window-role="pool-list"></div><section class="red-pool-scene" data-window-role="pool-scene" hidden></section><button type="button" data-view="events">返回随机事件</button></div><div class="red-settings-view" data-page="settings" hidden><div class="red-page-heading"><span class="red-eyebrow">让初月更懂你的故事</span><h2>导演设置</h2><button type="button" class="menu_button" data-tour-start>新手引导</button></div><p class="red-settings-intro">配置副 AI、预设与随机事件。API 连接和预设库可共用，当前聊天的选择独立保存。</p></div><div class="red-diagnostics-view" data-page="logs" hidden></div>`;
     const diceDock = doc.createElement('div'); diceDock.id = 'red_director_dice_dock';
     diceDock.innerHTML = `<aside id="red_director_dock_status" class="red-major-status" data-major-card hidden aria-labelledby="red_director_dock_status_label">
         <button type="button" class="red-track-head" aria-expanded="false"><small id="red_director_dock_status_label"></small><span data-major-role="turns"></span><strong data-major-role="title"></strong></button>
@@ -124,6 +124,7 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
     });
     director.requestStoryReading = showStoryIntro;
     const toggleStory = () => {
+        if (director.chatLoading()) return;
         if (linked(context(), director.state())) return;
         try { director.update({ storyMode: !director.settingsState()?.storyMode }); eventNotice = ''; }
         catch (error) { eventNotice = error.message; }
@@ -201,7 +202,15 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         const label = event.target.closest('label');
         if (label && event.target !== label.control && label.control?.type === 'checkbox') event.preventDefault();
     }
-    for (const surface of [window, eventWindow]) surface.addEventListener('click', switchClick);
+    function waitForChat(event) {
+        if (!director.chatLoading() || event.target.closest('[data-window="close"],[data-mini-action="close"]')) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+    }
+    for (const surface of [window, eventWindow]) {
+        surface.addEventListener('click', switchClick);
+        for (const type of ['click', 'change', 'input', 'keydown']) surface.addEventListener(type, waitForChat, true);
+    }
     settings.after(window.querySelector('.red-update-settings'));
     foldSettingsHelp(window.querySelector('[data-page="settings"]'));
     for (const select of [get('persona'), get('default-persona')]) for (const persona of PERSONAS) {
@@ -211,7 +220,7 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
     const input = window.querySelector('textarea[aria-label="导演讨论输入"]');
     const viewer = mountOutputView(window, eventWindow, director, context, () => {
         eventWindow.hidden = true; window.hidden = false;
-        view('settings'); directory.show('api');
+        refreshPanel(); view('settings'); directory.show('api');
         const manual = settings.querySelector('[data-header="manual"]');
         manual.closest('details').open = true; manual.click(); manual.scrollIntoView({block:'center'});
     });
@@ -243,44 +252,7 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
     const compactViewport = doc.defaultView.matchMedia('(max-width: 600px), (pointer: coarse)');
     const systemMotion = doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)');
     const reducedMotion = { get matches() { return systemMotion.matches || window.dataset.appearance === 'simple'; } };
-    const offer = doc.createElement('aside');
-    offer.className = 'red-start-offer';
-    offer.hidden = true;
-    offer.innerHTML = '<strong>☾ 是否开启随机事件？</strong><div><button type="button">暂不开启</button><button type="button" data-accept>开启</button></div>';
-    diceDock.append(offer);
-    let offerTimer, offerOwner, idleTimer, lastRoll;
-    function dismissOffer(animate = false) {
-        clearTimeout(offerTimer);
-        offerOwner = null;
-        if (animate && !offer.hidden && !reducedMotion.matches && offer.animate) {
-            const fade = offer.animate([{ opacity:1 }, { opacity:0, transform:'translateY(6px) scale(.96)' }], { duration:190 });
-            fade.onfinish = () => { if (!offerOwner) offer.hidden = true; };
-        } else offer.hidden = true;
-    }
-    function positionOffer() {
-        if (offer.hidden) return;
-        const bounds = diceDock.getBoundingClientRect(), vp = visibleViewport(doc.defaultView);
-        offer.style.maxWidth = Math.max(0, vp.width - 16) + 'px';
-        const half = offer.offsetWidth / 2;
-        const x = Math.max(vp.left + 8 + half, Math.min(bounds.left + bounds.width / 2, vp.left + vp.width - half - 8));
-        offer.style.left = (x - bounds.left - half) + 'px';
-        offer.classList.toggle('below', bounds.top - vp.top < offer.offsetHeight + 12);
-    }
-    function updateOffer(state) {
-        if (offerOwner && (state?.owner !== offerOwner || state.enabled || diceDock.hidden || !window.hidden || !eventWindow.hidden)) dismissOffer();
-        if (!state?.offerEvents || state.enabled || diceDock.hidden || !window.hidden || !eventWindow.hidden) return;
-        state.offerEvents = false;
-        offerOwner = state.owner;
-        offer.hidden = false;
-        positionOffer();
-        offerTimer = setTimeout(dismissOffer, 12000);
-        director.save(context(), state);
-    }
-    offer.onclick = event => {
-        if (!event.target.closest('button')) return;
-        if (event.target.hasAttribute('data-accept') && offerOwner === director.state()?.owner) setEvents(true);
-        else dismissOffer(true);
-    };
+    let idleTimer, lastRoll;
     function wakeDice() {
         clearTimeout(idleTimer);
         diceDock.classList.add('is-awake');
@@ -402,7 +374,6 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
     function reflow() {
         positionTracker();
         for (const widget of [window, diceDock]) placeWidget(widget);
-        positionOffer();
         placeWidget(eventWindow, undefined, { constrain: constrainEventWindow() });
     }
     function setSize(size, persist = false) {
@@ -430,11 +401,13 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
     const missingPreset = () => !tour.ready();
     const missingSetup = () => missingConnectionField(director.connection?.read()) || missingPreset();
     function open(name = 'chat') {
+        if (director.chatLoading()) return;
+        if (!director.viewState()?.enabled) director.syncDoupoMode();
         const missing = missingConnectionField(director.connection?.read());
         const autoGuide = name !== 'logs' && tour.firstUse();
         if ((missing || autoGuide || missingPreset()) && name !== 'logs') name = 'settings';
-        if (name === 'chat' && !director.state()) name = 'settings';
-        lastFocus = doc.activeElement; window.hidden = false; view(name); refresh(); placeWidget(window);
+        if (name === 'chat' && !director.viewState()) name = 'settings';
+        lastFocus = doc.activeElement; window.hidden = false; refreshPanel(); view(name); placeWidget(window);
         if (name === 'settings' && !autoGuide && (missing || missingPreset())) directory.show('api');
         if (missing && name === 'settings') {
             const panel = settings.querySelector('.red-connection'); panel.open = true;
@@ -470,7 +443,8 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         const candidates = state?.eventPool || [];
         const guideId = state?.discussion?.guide?.id;
         const guidedPool = !!guideId && (state.storyMode ? state.storyPoolGuideId : state.stagePoolGuideId) === guideId;
-        const key = JSON.stringify([state?.owner, state?.storyMode, !!pending, active, candidates, guidedPool]);
+        const scene = state?.poolGenerated ? state.poolScene : null;
+        const key = JSON.stringify([state?.owner, state?.storyMode, !!pending, active, candidates, guidedPool, scene]);
         if (key === poolKey) return;
         poolKey = key; candidatePage = 0;
         const list = get('pool-list'), all = candidates;
@@ -481,6 +455,21 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
             if (cls) node.className = cls;
             return node;
         };
+        const panel = get('pool-scene');
+        panel.replaceChildren();
+        panel.hidden = !scene;
+        if (scene) {
+            const heading = el('div', null, 'red-scene-heading');
+            heading.append(el('strong', '☾ 当前场景'), el('small', '生成事件池时'));
+            const grid = el('dl');
+            for (const [label, value] of [['时间', scene.time], ['剧情阶段', scene.stage],
+                ['所在地点', scene.location], ['在场人物', scene.characters]]) {
+                const item = el('div');
+                item.append(el('dt', label), el('dd', value || '—'));
+                grid.append(item);
+            }
+            panel.append(heading, grid);
+        }
         const show = () => {
             list.replaceChildren();
             if (active) {
@@ -518,13 +507,14 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         show();
     }
     function refresh() {
-        director.syncDoupoMode();
-        const state = director.state(), disc = state?.discussion, currentOwner = state?.owner || null;
+        const state = director.viewState(), disc = state?.discussion, currentOwner = state?.owner || null;
         const sameChat = owner === currentOwner;
+        if (!sameChat) tour.stop();
         if (!sameChat && replacement.open) replacement.close('keep');
-        const storyActive = Boolean(director.settingsState()?.storyMode);
-        applyAppearance(state || director.settingsState());
-        directory.refresh(state || director.settingsState());
+        const settingsView = state || director.settingsState();
+        const storyActive = Boolean(settingsView?.storyMode);
+        applyAppearance(settingsView);
+        if (!window.hidden) directory.refresh(settingsView);
         const inDoupo = linked(context(),state);
         const storyLabel = inDoupo ? '斗破剧情' : '黄昏剧情';
         if (storyIntro.open && (inDoupo || !sameChat || !storyActive)) closeStoryIntro();
@@ -663,12 +653,11 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         }
         floatingDie.setAttribute('aria-busy', String(actionRunning || preparing)); button('roll').setAttribute('aria-busy', String(actionRunning || preparing));
         const wasHidden = diceDock.hidden;
-        diceDock.hidden = Boolean(director.settingsState()?.hideDice);
+        diceDock.hidden = Boolean(settingsView?.hideDice);
         if (!diceDock.hidden && wasHidden) {
             if (miniCanvas.isConnected) dice.redraw();
             else restoreDice();
         }
-        updateOffer(state);
         const major = state?.progression || state?.majorEvent;
         const episode = storyActive ? state?.storyEpisode : null;
         const track = episode || major;
@@ -884,7 +873,7 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
         const action = target.dataset.window; if (!action) return;
         notice = '';
         try {
-            const proposal = director.state()?.discussion.proposal;
+            const proposal = director.viewState()?.discussion.proposal;
             if (action === 'close') { tour.stop(); window.hidden = true; lastFocus?.focus?.(); }
             else if (action === 'maximize') {
                 window.classList.toggle('red-maximized'); const maximized = window.classList.contains('red-maximized');
@@ -938,12 +927,13 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
     };
     const launch = event => { const target = event.target.closest('[data-launch]'); if (target) open(target.dataset.launch); };
     const throwDice = () => {
+        if (director.chatLoading()) return;
+        if (!director.viewState()?.enabled) director.syncDoupoMode();
         if (eventWindow.hidden && (tour.firstUse() || missingPreset())) open('settings');
         else if (eventWindow.hidden) showEvent();
         else eventWindow.hidden = true;
     };
     function setEvents(enabled) {
-        dismissOffer(true);
         if (enabled && missingSetup()) {
             eventWindow.hidden = true; open('settings'); return;
         }
@@ -969,7 +959,7 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
     };
     const head = window.querySelector('header');
     const stopMainDrag = makeDraggable(window, head, { canDrag: () => !window.classList.contains('red-maximized') });
-    const stopDiceDrag = makeDraggable(diceDock, floatingDie, { ignoreButtons: false, onMove: positionOffer });
+    const stopDiceDrag = makeDraggable(diceDock, floatingDie, { ignoreButtons: false });
     const stopStoryProgressDrag = makeDraggable(tracker, storyProgressButton, { ignoreButtons: false, onMove: rememberTracker });
     const stopTrackDrag = makeDraggable(tracker, trackHead, { ignoreButtons: false, onMove: rememberTracker });
     trackHead.addEventListener('click', () => {
@@ -1026,8 +1016,8 @@ export function mountWorkspace(director, context, settings, settingsHost, doc = 
     // Assigning canvas width or height clears the bitmap, even for the same value.
     observer?.observe(miniCanvas, { attributes: true, attributeFilter: ['width', 'height'] });
     refresh();
-    return { refresh, open, dispose() {
-        disposed = true; dice.dispose(); dismissOffer(); clearTimeout(idleTimer);
+    return { refresh, open, get hidden() { return window.hidden; }, dispose() {
+        disposed = true; dice.dispose(); clearTimeout(idleTimer);
         if (replacement.open) replacement.close('keep');
         replacement.remove(); delete director.confirmReplacement;
         doc.defaultView.removeEventListener('pageshow', resumeDice);

@@ -46,7 +46,7 @@ export function mountPresetUI(host, director, context, doc) {
     function refresh() {
         if (disposed) return;
         try {
-            const chat = director.state(), state = director.settingsState(), active = activePreset(state?.directorPreset);
+            const chat = director.viewState(), state = chat || director.settingsState(), active = activePreset(state?.directorPreset);
             const serial = JSON.stringify(active);
             if (owner !== state?.owner || snapshot !== serial) {
                 draft = { ...active }; owner = state?.owner; snapshot = serial;

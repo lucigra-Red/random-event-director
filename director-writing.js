@@ -121,8 +121,8 @@ ${dusk ? (kind === 'sandbox' ? '从当前生活圈、兴趣、当地活动和共
     }
     if (dusk) return rules.join('\n');
     const regular = !s.storyMode && !s.progressionMode && s.diceMode !== 'instant';
-    rules.push('【固定输出协议】保留导演风格，字段与时长以本次模式协议为准。仅返回有效 JSON，无解释、无 Markdown。每项 id 唯一，标题简短，summary 为一句无剧透玩家简介。type 选 environment、social、clue、conflict、daily 之一。普通权重 10，重大权重 1～3，重大罕见、每池至多一个。');
-    if (regular) rules.push(`一个瞬间即可体现趣味用 flash，需要互动或发展用 ordinary，有重大影响用 major。content 仅写开场契机。持续事件另填 core 核心、development 可选发展素材、closing 收束方向，不编排逐轮剧本。每字段简短具体，约 20～45 字。
+    rules.push('【固定输出协议】保留导演风格，字段与时长以本次模式协议为准。仅返回有效 JSON，无解释、无 Markdown。每项 id 唯一，title 按本次叙事文风取名，summary 为一句无剧透玩家简介。type 选 environment、social、clue、conflict、daily 之一。普通权重 10，重大权重 1～3，重大罕见、每池至多一个。');
+    if (regular) rules.push(`一个瞬间即可体现趣味用 flash，需要互动或发展用 ordinary，有重大影响用 major。content 仅写开场契机。持续事件另填 core 核心、development 可选发展素材、closing 收束方向，不编排逐轮剧本。后台字段写清推动剧情所需的具体信息。
 {"events":[{"id":"evt_001","title":"标题","summary":"简介","type":"social","weight":10,"severity":"ordinary","duration":2,"content":"起因","core":"核心","development":"可选素材","closing":"收尾方向"}]}`);
     else rules.push(`服从当前模式的长度与附加字段要求。{"events":[{"id":"evt_001","title":"标题","summary":"简介","type":"clue","severity":"ordinary","weight":10,"duration":${s.storyMode ? 8 : s.progressionMode && s.progression?.started ? 4 : 1},"content":"事件起因或剧情大纲"}]}`);
     return rules.join('\n');

@@ -103,7 +103,7 @@ function extract(text, rule) {
     return body || null;
 }
 
-export function reading(ctx, s, learn = false) {
+export function reading(ctx, s, learn = false, fullLatest = false) {
     const window = ctx.chat.slice(1).filter(m => m && !(m.is_system && !m.is_user &&
         (m.extra?.swipeable === false || /^(system|sillytavern(?: system)?)$/i.test(m.name || ''))) && String(m.mes || '').trim())
         .slice(s.storyMode ? -16 : -6);
@@ -119,8 +119,11 @@ export function reading(ctx, s, learn = false) {
     const usable = m => eligible(m) && (m.gen_finished === undefined || m.gen_finished)
         && !(ctx.streamingProcessor && !ctx.streamingProcessor.isFinished && m === ctx.chat.at(-1));
     const samples = identify ? rows.flatMap((m, i) => usable(m) ? [i] : []).slice(-2) : [];
-    const recent = rows.map((m, i) => render(m, (!samples.includes(i) && clean(m)) || (m.is_user ? String(m.mes) : cleanedNarrative(m))));
-        return { recent, samples, preset, raw: rows.map(m => String(m.mes)),
+    // Keep the latest scene header, calendar and status blocks for pool generation.
+    const whole = fullLatest ? rows.findLast(m => usable(m) && !m.is_system) : null;
+    const recent = rows.map((m, i) => render(m, m === whole ? stripReasoning(m.mes)
+        : (!samples.includes(i) && clean(m)) || (m.is_user ? String(m.mes) : cleanedNarrative(m))));
+    return { recent, latestScene:recent[rows.indexOf(whole)], samples, preset, fullLatest, raw: rows.map(m => String(m.mes)),
         rawRecentChars: window.reduce((sum, m) => sum + String(m.mes).length, 0),
         cleanedRecentChars: rows.reduce((sum, m) => sum + (m.is_user ? String(m.mes) : cleanedNarrative(m)).length, 0),
         extractionMode: samples.length ? 'learning' : rule ? 'smart' : 'local',

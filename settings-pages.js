@@ -1,4 +1,6 @@
 import { CURRENT_VERSION } from './updates.js';
+import { capacityChoice, saveCapacityChoice } from './pool-capacity.js';
+import { describeEvents } from './event-archive.js';
 const icons={
  close:'M5 5l14 14M19 5L5 19',expand:'M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5',down:'M6 9l6 6 6-6',next:'M9 5l7 7-7 7',back:'M15 5l-7 7 7 7',out:'M6 18L18 6M7 6h11v11',send:'M3 4l18 8-18 8 3-8-3-8ZM6 12h15',
  star:'M12 1Q12 12 23 12Q12 12 12 23Q12 12 1 12Q12 12 12 1Z',spark:'M9 3Q9 13 18 13Q9 13 9 22Q9 13 1 13Q9 13 9 3ZM18 1v8m-4-4h8',
@@ -41,6 +43,35 @@ export function settingsPages(win, root, director) {
         return block.querySelector('div');
     }
     const plot = category('剧情参数'), compatibility = category('兼容性设置'), request = category('请求设置');
+    const archives = category('事件存档');
+    archives.innerHTML = `
+        <label class="red-column">当前聊天的事件存档来源
+            <select class="text_pole" data-archive-source>
+                <option value="chat">酒馆聊天存档（默认）</option>
+                <option value="file">初月独立存档</option>
+                <option value="previous">上一份独立存档</option>
+            </select>
+        </label>
+        <p class="red-generation-note">事件变化时同时保存两份。进度丢失时可切换来源查看，确认恢复或继续推进后同步。</p>
+        <div data-archive-detail class="red-generation-note"></div>
+        <button type="button" class="menu_button" data-archive-restore hidden>将这份进度恢复到当前聊天</button>`;
+    const source = archives.querySelector('select');
+    const restore = archives.querySelector('button');
+    const detail = archives.querySelector('[data-archive-detail]');
+    const notice = archives.nextElementSibling;
+    source.onchange = () => director.archive?.select(source.value);
+    restore.onclick = () => director.archive?.restore();
+    function refreshArchives(s) {
+        const session = director.archive?.current(director.context());
+        const busy = director.busy || director.fill || director.discussion?.chatTask || session?.loading;
+        source.disabled = !session || Boolean(busy);
+        source.value = session?.source || 'chat';
+        restore.hidden = !session?.overlay;
+        restore.disabled = Boolean(busy);
+        detail.textContent = session ? describeEvents(s, s.eventSavedAt) : '请先打开聊天。';
+        notice.textContent = session?.loading ? '正在读取独立存档…' : session?.notice ||
+            (session?.overlay && !s?.enabled ? '当前聊天尚未开启随机事件，恢复后可手动开启。' : '');
+    }
     const row = key => find('[data-setting="' + key + '"]').closest('.red-setting-row,.red-setting-field');
     plot.append(find('[data-setting="worldNotes"]').closest('details'),
         row('smartExtract'), row('allowCrises'));
@@ -54,9 +85,15 @@ export function settingsPages(win, root, director) {
     const isolatedRow = doc.createElement('div');
     isolatedRow.className = 'red-setting-row red-setting-wide';
     isolatedRow.append(isolated, isolated.nextElementSibling);
-    generation.lastElementChild.append(row('semanticRefinement'), isolatedRow);
+    generation.lastElementChild.append(row('inspirationEnabled'), row('semanticRefinement'), isolatedRow);
     group('progressionMode').after(generation);
     request.append(row('unlimitedGenerationTime'));
+    const capacity = doc.createElement('label');
+    capacity.className = 'red-column';
+    capacity.innerHTML = '事件池超过 15 万字符时（全局）<select class="text_pole"><option value="ask">每次询问</option><option value="direct">直接生成</option><option value="batch">自动分批整理（增加 API 消耗）</option></select>';
+    const choice = capacity.querySelector('select');
+    choice.onchange = () => saveCapacityChoice(director.context(), choice.value);
+    request.append(capacity);
     for (const key of ['nonStreaming','excludeSampling']) {
         const label = find('[data-connection="' + key + '"]').closest('label');
         request.append(label, label.nextElementSibling);
@@ -113,6 +150,8 @@ export function settingsPages(win, root, director) {
     show();
     return { show, refresh(s) {
         if (!s) return;
+        refreshArchives(s);
+        choice.value = capacityChoice(director.context());
         const info = {
             api: !director.connection?.read()?.model ? '待配置' : s.headerPreset?.nativePresetName ? '已配置' : '请选择预设',
             trigger: s.storyMode ? (s.storyManual ? '手动投掷' : '自动接续') : s.progressionMode ? '连续推进' :

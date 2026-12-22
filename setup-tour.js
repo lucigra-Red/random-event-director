@@ -29,7 +29,7 @@ export function setupTour(settings, director, context, startButton, navigate) {
     const next = button('next');
     const configured = () => !missingConnectionField(director.connection?.read());
     let step = -1, target;
-    const chosen = () => !!(context().extensionSettings?.[playKey] || context().extensionSettings?.[completedKey] || linked(context(),director.state()));
+    const chosen = () => !!(context().extensionSettings?.[playKey] || context().extensionSettings?.[completedKey] || linked(context(),director.viewState()));
     const preset = () => director.settingsState()?.headerPreset?.nativePresetName;
     const ready = () => configured() && !!preset() && chosen();
     director.requireSetup = ready;
@@ -56,7 +56,7 @@ export function setupTour(settings, director, context, startButton, navigate) {
         }
         if (key === 'plays') {
             next.disabled = !chosen();
-            const current = currentPlay(director.settingsState()), locked = linked(context(), director.state());
+            const current = currentPlay(director.settingsState()), locked = linked(context(), director.viewState());
             for (const card of panel.querySelectorAll('[data-choice]')) {
                 card.disabled = locked || director.busy || Boolean(director.fill);
                 card.setAttribute('aria-pressed', String(!locked && current === card.dataset.choice));
@@ -72,7 +72,7 @@ export function setupTour(settings, director, context, startButton, navigate) {
         step = i;
         navigate('settings');
         const [key, title, selector] = steps[i];
-        const chat = director.state();
+        const chat = director.viewState();
         page.dataset.touring = key;
         target?.classList.remove('red-tour-target');
         target = selector && settings.querySelector(selector);
@@ -94,7 +94,7 @@ export function setupTour(settings, director, context, startButton, navigate) {
             api: '<p>初月使用独立的 AI 构思事件。请填写 API 地址和所需密钥，选择或输入模型后保存配置。</p>',
             preset: '<p>请选择与副 AI 模型匹配的酒馆预设。初月会保存副本，刷新后可以继续使用。下一步可选择是否适配。</p>',
             adapt: '<p>可以直接跳过，沿用当前预设。若经常遇到格式错误，推荐使用智能适配或手动排除冲突条目。之后也能在设置里调整。</p>',
-            generation: '<p>这里不用勾选，直接进入下一步就好。遇到生成问题时，可以在「设置 → 玩法偏好 → 生成偏好」里找到这两个选项。</p>',
+            generation: '<p>事件灵感库默认开启。在这里还可以调整剧情精炼和独立环境。无需修改，直接进入下一步即可。</p>',
         };
         if (key === 'plays') {
             panel.innerHTML = `<p data-tour-current aria-live="polite"></p>
@@ -143,20 +143,20 @@ export function setupTour(settings, director, context, startButton, navigate) {
                 director.applyPlay(control.dataset.choice);
                 context().extensionSettings[playKey] = true; context().saveSettingsDebounced?.();
                 director.changed(); refresh();
-                if (control.dataset.choice === 'dusk' && director.state()) director.requestStoryReading?.();
+                if (control.dataset.choice === 'dusk' && director.viewState()) director.requestStoryReading?.();
             } else if (action === 'prev') show(step - 1);
             else if (action === 'next') {
                 refresh();
                 if (next.disabled) return;
-                if (step === steps.length - 1) finish(director.state() ? 'events' : 'settings');
+                if (step === steps.length - 1) finish(director.viewState() ? 'events' : 'settings');
                 else show(step + 1);
             } else if (action === 'enable') {
                 if (!ready()) return show(step);
-                if (!director.state()) return show(step);
+                if (!director.viewState()) return show(step);
                 director.update({ enabled: true });
                 director.changed();
                 finish('events');
-                if (director.state()?.storyMode) director.requestStoryReading?.();
+                if (director.viewState()?.storyMode) director.requestStoryReading?.();
             } else if (action === 'index') director.requestStoryReading?.();
             else if (action === 'logs') finish('logs');
             else if (action === 'injection') {

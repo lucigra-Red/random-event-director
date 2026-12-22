@@ -3,7 +3,7 @@ const brief = (v, n = 160) => typeof v === 'string' ? v.trim().slice(0, n) : '';
 export function sceneFields(row) {
     const fields = {};
     for (const key of ['summary', 'core', 'development', 'closing']) {
-        const value = brief(row[key]);
+        const value = key === 'summary' ? brief(row[key]) : typeof row[key] === 'string' ? row[key].trim() : '';
         if (value) fields[key] = value;
     }
     if (row.character && typeof row.character === 'object') {
@@ -32,7 +32,7 @@ export function durationGuide(state) {
 }
 
 export function sceneDetail(e) {
-    return e ? [e.content, e.core, e.development, e.closing, e.castNote].filter(Boolean).join('\n') : '';
+    return e?.content || e?.summary || '';
 }
 
 export function majorInjection(track) {

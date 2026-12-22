@@ -1,3 +1,4 @@
+import { styles, currentStyle } from './writing-style.js';
 import { indexed, indexProgress, creativeDirection, creativeNames, plotNames, castNames } from './story-index.js';
 import { STORY_PRESET } from './presets.js';
 import { sceneDetail } from './major-events.js';
@@ -24,6 +25,12 @@ export function mountUI(director, context, doc = document) {
           </button>`).join('')}
         </div>
         <p data-role="play-info"></p>
+        <div class="red-writing-style">
+          <label>叙事文风<select class="text_pole" data-setting="writingStyle">
+            ${Object.entries(styles).map(([key, style]) => `<option value="${key}">${style.name}</option>`).join('')}
+          </select></label>
+          <p data-role="writing-help"></p>
+        </div>
         <div class="red-setting-row"><label><input type="checkbox" data-setting="feimu"> 开启绯慕</label>
         ${settingHelp('绯慕', '<p>开启「瑟瑟模式」，为新候选加入艳遇、暧昧与亲密互动。点缀约 20%，均衡约 40%，浓郁约 70%。比例指候选数量，不代表抽中概率，情境不适合时可能减少。切换玩法保留此设置。</p>')}</div>
         <div class="red-level-panel" data-role="feimu-options">
@@ -84,6 +91,8 @@ export function mountUI(director, context, doc = document) {
       <details class="red-advanced"><summary>高级设置<small>事件池 · 回合 · 超时</small></summary><div class="red-settings-grid">
         <div class="red-setting-row red-setting-wide"><label><input type="checkbox" data-setting="smartExtract"> 智能提取正文</label>
         ${settingHelp('智能提取正文', '<p>对补入的近期正文使用已识别的格式。生成候选时可以一并识别最近一两条 AI 回复的格式。识别失败时继续使用本地清理过的正文。</p>')}</div>
+        <div class="red-setting-row red-setting-wide"><label><input type="checkbox" data-setting="inspirationEnabled"> 事件灵感库</label>
+        <p class="red-generation-note">大幅拓展导演的创作思路，让人物互动、场景变化和剧情转折更丰富。如果生成的事件不符合角色卡设定，可以前往初月发布帖求助。</p></div>
         <div class="red-setting-row red-setting-wide"><label><input type="checkbox" data-setting="semanticRefinement"> 剧情精炼（实验性）</label>
         <p class="red-generation-note">NSFW 破不开时，可以试试这个选项。事件生成和小窗讨论都适用。</p></div>
         <div class="red-setting-row red-setting-wide"><label><input type="checkbox" data-setting="strictPool"> 严格事件池校验</label>
@@ -113,8 +122,9 @@ export function mountUI(director, context, doc = document) {
     let notice = '', lastOwner = null, workspace;
     const field = name => root.querySelector(`[data-role="${name}"]`);
     function refresh() {
+        if (workspace?.hidden) { workspace.refresh(); return; }
         let s, chat;
-        try { chat = director.state(); s = director.settingsState(); } catch (e) { field('status').textContent = e.message; return; }
+        try { chat = director.viewState(); s = chat || director.settingsState(); } catch (e) { field('status').textContent = e.message; return; }
         field('settings-scope').textContent = chat ? '正在编辑当前聊天的设置。' : '未打开聊天：可以配置 API 和预设；下方选项保存为新聊天默认值，不改变已有聊天。';
         field('new-chat-enabled').checked = director.defaultEnabled();
         root.classList.toggle('red-dusk', Boolean(s?.storyMode));
@@ -164,7 +174,11 @@ export function mountUI(director, context, doc = document) {
                 || (name === 'timeoutSeconds' && s.unlimitedGenerationTime)
                 || (['fixedRoundEnabled', 'fixedRoundInterval'].includes(name) && s.progressionMode)
                 || (['injectionMode', 'progressionMode', 'smartExtract'].includes(name) && director.busy);
-            if (el.type === 'checkbox') el.checked = Boolean(s?.[name]);
+            if (name === 'writingStyle') {
+                const key = currentStyle(s);
+                el.value = key;
+                field('writing-help').textContent = styles[key].help + ' 下次生成事件池时生效。';
+            } else if (el.type === 'checkbox') el.checked = Boolean(s?.[name]);
             else if (doc.activeElement !== el) el.value = s?.[name] ?? '';
         }
         field('feimu-options').inert = !s?.feimu;
@@ -209,7 +223,7 @@ export function mountUI(director, context, doc = document) {
             const item = doc.createElement('article'), title = doc.createElement('strong'), meta = doc.createElement('small'), content = doc.createElement('p');
             title.textContent = event.title;
             meta.textContent = `类型：${event.type} · 权重：${event.weight} · ${event.status === 'pending' ? '待用' : '可用'}`;
-            content.textContent = [event.summary, sceneDetail(event)].filter(Boolean).join('\n'); item.append(title, meta, content); list.append(item);
+            content.textContent = sceneDetail(event); item.append(title, meta, content); list.append(item);
         }
         if (!list.childElementCount) list.textContent = '暂无事件。';
     }
@@ -283,8 +297,7 @@ export function mountUI(director, context, doc = document) {
     };
     root.addEventListener('change', onChange); root.addEventListener('input', onInput); root.addEventListener('click', onClick);
     field('pool').addEventListener('toggle', refresh);
-    workspace = mountWorkspace(director, context, root, host, doc);
-    refresh();
+    workspace = mountWorkspace(director, context, root, host, doc, refresh);
     return { refresh, dispose() { workspace.dispose(); connectionUI.dispose(); headerUI.dispose(); presetUI.dispose(); root.removeEventListener('change', onChange); root.removeEventListener('input', onInput); root.removeEventListener('click', onClick); root.remove(); } };
 }
 import { mountPresetUI } from './preset-ui.js';

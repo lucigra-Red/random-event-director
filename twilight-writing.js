@@ -468,7 +468,7 @@ const boundaries = `尊重当前世界已经确立的事实、规则、人物人
 
 本局事实和世界规则优先。核对时间、剧情前置与阵容后，再安排创意和转折。只使用实际提供的资料，推测保留为可能。让玩家自行决定接受、拒绝、离开或另寻办法。`;
 
-const fields = `每项 id 在本池唯一。title 简短，summary 用一句话概括吸引力，二者都保留悬念，隐藏分类和结局。type 取 environment、social、clue、conflict、daily 之一。content 写玩家此刻可以介入的开场。core 写值得继续的核心，development 写可随实际选择取舍的发展，closing 写阶段收束条件，后三项各限 160 字。`;
+const fields = `每项 id 在本池唯一。title 按本次叙事文风取名，summary 用一句话概括吸引力，二者都保留悬念，隐藏分类和结局。type 取 environment、social、clue、conflict、daily 之一。content 写玩家此刻可以介入的开场。core 写值得继续的核心，development 写可随实际选择取舍的发展，closing 写阶段收束条件。`;
 
 const newCharacter = `只有新创重要人物时，另附 character 对象，用 name、identity、appearance、personality、motivation、meeting 分别写姓名、职业、外观、性格、自身目标和相遇理由。`;
 
@@ -478,7 +478,7 @@ const routes = { structured: voices.plot.route, semi: voices.world.route, sandbo
 const casts = { fixed: voices.character.cast, mixed: voices.creative.cast, open: voices.mechanism.cast };
 const paragraphs = (...parts) => parts.filter(Boolean).join('\n\n');
 
-export function twilightPrompt(state, count, eligible = false) {
+export function twilightPrompt(state, count, eligible = false, ideas = '') {
     const index = state.storyIndex;
     const mode = creativeDirection(index);
     const v = voices[mode];
@@ -490,7 +490,7 @@ export function twilightPrompt(state, count, eligible = false) {
     const n = Math.round(count * (state.feimuLevel === 'light' ? .2 : state.feimuLevel === 'rich' ? .7 : .4));
     const chapters = [
         ['理解故事正在走向何方', v.start, route, people, time],
-        ['创造值得参与的剧情', v.source, participation, v.ideas, promise],
+        ['创造值得参与的剧情', v.source, participation, v.ideas, ideas, promise],
         ['赋予人物主动性', v.action, knowledge],
         ['掌握故事的节奏', pace, v.echo, history],
         ['创造意料之外的发展', v.surprise, mode !== 'creative' && variation],
@@ -511,12 +511,12 @@ export function registerTwilight(messages, director, count) {
     pending.set(messages, { director, count });
 }
 
-export function finishTwilight(messages, state, { eligible, canon }) {
+export function finishTwilight(messages, state, { eligible, canon }, ideas = '') {
     const batch = pending.get(messages);
     if (!batch) return false;
     pending.delete(messages);
     const { director, count } = batch;
-    if (eligible && director) director.content = twilightPrompt(state, count, true);
+    if (director && (eligible || ideas)) director.content = twilightPrompt(state, count, eligible, ideas);
     const check = director ? voices[creativeDirection(state.storyIndex)].check
         : `按所选导演风格准备可持续展开的剧情。保留玩家选择，按下列字段交稿。`;
     const danger = eligible || canon
@@ -525,6 +525,7 @@ export function finishTwilight(messages, state, { eligible, canon }) {
             + (canon ? '若该危机属于本局已迫近、前置全部成立的原著节点，另填 canonDanger 为 true。' : '')
         : '本池所有候选的 danger 均填 false。';
     messages.push({ role: 'system', content: paragraphs(
+        !director && ideas,
         !director && eligible && crisis,
         check,
         `只交付一个合法的 JSON 对象。顶层 events 数组恰好包含 ${count} 个独立候选。直接从 { 开始，以 } 结束。省略推理、说明、标签和代码围栏。字符串中的引号与换行按 JSON 规则转义。`,

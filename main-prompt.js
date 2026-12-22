@@ -1,5 +1,6 @@
-import { cleanedNarrative } from './story-text.js';
+import { cleanedNarrative, cleanNarrativeText } from './story-text.js';
 import { GenerationError } from './generation-errors.js';
+import { manager, previewSources, filterPreview } from './preview-sources.js';
 import { mainPresetFilter } from './preset-filter.js';
 
 
@@ -72,6 +73,16 @@ export function trimPromptHistory(rows, chat, plan, { matchWholeRowsAcrossRoles 
     let removed = 0;
     const context = [];
     for (const { role, body } of rows) {
+        // Host formatting can change choices and variable blocks around the same reply.
+        // Only discard a full assistant row when its entire cleaned text matches history.
+        if (role === 'assistant') {
+            const clean = normalized(cleanNarrativeText(body));
+            const candidates = clean && index.get(key(role, clean.split('\n', 1)[0]));
+            if (candidates && candidates.some(lines => lines.join('\n') === clean)) {
+                removed += body.length;
+                continue;
+            }
+        }
         const raw = body.split(/\r\n?|\n/), lines = raw.map(normalized), kept = [];
         for (let i = 0; i < raw.length;) {
             const sameRole = index.get(key(role, lines[i])) || [];
@@ -114,7 +125,11 @@ export class PromptPreview {
     }
     assembled(data, dryRun) {
         // Keep a reference until the host has finished running the remaining hooks.
-        if (dryRun === true && this.task?.started) this.task.data = data;
+        if (dryRun === true && this.task?.started) {
+            this.task.data = data;
+            try { this.task.sources = previewSources(this.context(), this.task.previous); }
+            catch { this.task.sources = null; }
+        }
     }
     async read(ctx, state, signal, capture) {
         const metadata = ctx.chatMetadata;
@@ -132,7 +147,7 @@ export class PromptPreview {
             || !ctx.eventTypes?.GENERATE_AFTER_DATA)
             throw new GenerationError('prompt-unsupported', '当前酒馆连接无法预览主提示词',
                 { detail: '自动使用近期正文时，预览中的世界书与记忆可能不可用。' });
-        const task = { marker: this.director.makeId() };
+        const task = { marker: this.director.makeId(), previous: manager(ctx)?.messages };
         this.task = task;
         let timer;
         const stopped = new Promise((_, reject) => {
@@ -159,14 +174,16 @@ export class PromptPreview {
                     const copy = { type: 'normal', messages: structuredClone(rows), dryRun: true };
                     await ctx.eventSource.emit(ready, copy);
                     if (this.task !== task || stale()) return '';
-                    const text = mainPromptText(copy, state, null, this.context(), capture);
+                    const filtered = filterPreview(copy.messages, task.sources);
+                    const text = mainPromptText({ messages: filtered }, state, null, this.context(), value => capture?.({...value, before:copy.messages}));
                     if (text) return text;
                 } catch {
                     if (this.task !== task || stale()) return '';
                     this.director.trace('提示词参考', 'warn', '预览副本处理失败，沿用酒馆已组装的提示词。');
                 }
             }
-            return mainPromptText(data, state, null, this.context(), capture);
+            const filtered = filterPreview(data.messages ?? data.prompt, task.sources);
+            return mainPromptText({ messages: filtered }, state, null, this.context(), value => capture?.({...value, before:data.messages ?? data.prompt}));
         };
         try {
             const text = await Promise.race([assemble(), stopped]);

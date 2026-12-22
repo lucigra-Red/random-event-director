@@ -292,7 +292,8 @@ test('剧情精炼独立发送，事件池和小窗共用摘要，正文编辑�
             }
             f.requests.push(payload);
             assert.equal(payload.messages.length, 2);
-            assert.doesNotMatch(payload.messages[1].content, /私密推理|隐藏数值|世界书|近期聊天/);
+            if (f.requests.length === 1) assert.match(payload.messages[1].content, /隐藏数值/);
+            assert.doesNotMatch(payload.messages[1].content, /私密推理|世界书|近期聊天/);
             return { content: '玩家已获得钥匙。' };
         };
         f.d.update({ semanticRefinement: true });
@@ -400,7 +401,8 @@ test('黄昏保留世界书定位，精炼只接收近期剧情', async () => {
         assert.equal(await f.d.rollNow(), true);
         assert.equal(f.s.storyDate, '2026-01-03');
         assert.equal(f.requests.length, 2);
-        assert.doesNotMatch(JSON.stringify(f.requests[0].messages), /限时解除封印|当前日期/);
+        assert.match(JSON.stringify(f.requests[0].messages), /当前日期：2026-01-03/);
+        assert.doesNotMatch(JSON.stringify(f.requests[0].messages), /限时解除封印/);
         assert.match(JSON.stringify(f.requests[1].messages), /限时解除封印/);
         assert.match(JSON.stringify(f.requests[1].messages), /众人已到达遗迹/);
     } finally { f.dispose(); }

@@ -1,3 +1,16 @@
+.red-capacity-dialog {
+    box-sizing:border-box; width:min(430px,92vw); max-height:90dvh; margin:auto; padding:22px;
+    border:1px solid #738aa5; border-radius:16px; background:linear-gradient(145deg,#192f49,#121d31);
+    color:#e3ecf7; font:15px/1.65 system-ui,sans-serif; box-shadow:0 18px 64px #0007;
+}
+.red-capacity-dialog::backdrop { background:#03091485; }
+.red-capacity-dialog h3 { margin:0; color:#ffe2ab; font-size:19px; }
+.red-capacity-dialog p { white-space:pre-line; margin:14px 0; }
+.red-capacity-dialog label { display:flex; align-items:center; gap:6px; font-size:13px; }
+.red-capacity-dialog footer { margin-top:20px; display:flex; flex-wrap:wrap; gap:8px; justify-content:flex-end; }
+.red-capacity-dialog button { background:#253952; border:1px solid #70869d; border-radius:9px; color:inherit; padding:9px 12px; font:inherit; cursor:pointer; }
+.red-capacity-dialog button:last-child { color:#18293e; background:#b9d9ee; }
+.red-capacity-dialog button:hover { filter:brightness(1.15); }
 #random_event_director_panel { border: 1px solid var(--SmartThemeBorderColor, #777); border-radius: 8px; margin: 8px 0; padding: 12px; }
 #random_event_director_panel summary { cursor: pointer; font-weight: 600; list-style: none; display: flex; align-items: center; gap: .5em; line-height: 1.4; padding: 6px 0; }
 #random_event_director_panel summary::-webkit-details-marker { display: none; }
@@ -1114,29 +1127,42 @@ dialog.red-replace-event button:is(:hover,:focus-visible) { background:#ffffff18
 #red_director_dice_dock .red-floating-die canvas {
     opacity:.2;transform:scale(.8);transition:opacity .8s,transform .8s,filter .5s;
 }
-#red_director_dice_dock:is(.is-awake,:has(.red-start-offer:not([hidden]))) .red-floating-die canvas,
+#red_director_dice_dock.is-awake .red-floating-die canvas,
 #red_director_dice_dock .red-floating-die:is(:focus-visible,:active,[aria-busy=true]) canvas {
     opacity:1;transform:none;transition-duration:.2s;
 }
 @media(hover:hover) and (pointer:fine){
     #red_director_dice_dock .red-floating-die:hover:enabled canvas {opacity:1;transform:none;transition-duration:.2s}
 }
-#red_director_dice_dock .red-start-offer {
-    position:absolute;bottom:calc(100% + 6px);box-sizing:border-box;width:min(212px,calc(100vw - 16px));
-    background:rgb(var(--sky)/.96);color:#edf1f8;padding:12px 14px;border-radius:14px;border:1px solid #ffffff32;
-    box-shadow:0 6px 20px #0004;animation:red-invite .28s ease-out,red-invite .32s ease-in 11.68s reverse forwards;
-}
-#red_director_dice_dock .red-start-offer.below {bottom:auto;top:calc(100% + 6px)}
-#red_director_dice_dock .red-start-offer strong {display:block;font:500 15px/1.5 system-ui;color:var(--accent)}
-#red_director_dice_dock .red-start-offer div {display:flex;gap:8px;margin-top:10px}
-#red_director_dice_dock .red-start-offer button {flex:1;color:inherit;background:#ffffff0b;border:1px solid #ffffff24;border-radius:9px;padding:7px 0;font-size:13px;cursor:pointer}
-#red_director_dice_dock .red-start-offer button[data-accept] {color:rgb(var(--sky));background:var(--accent)}
-@keyframes red-invite {from{opacity:0;transform:translateY(6px) scale(.96)}to{opacity:1;transform:none}}
 @media(prefers-reduced-motion:reduce) {
-    #red_director_dice_dock .red-start-offer, #red_director_dice_dock .red-floating-die canvas,
+    #red_director_dice_dock .red-floating-die canvas,
     #red_director_window .red-level-panel {animation:none;transition:none}
 }
 
 #red_director_window #random_event_director_panel .red-setting-row:has(>.red-setting-help) {padding-block:0}
 
 :is(#red_director_window,#red_director_event_window) .red-scenery-fade {position:absolute;inset:0;pointer-events:none;z-index:-1;border-radius:inherit}
+
+/* Scene at pool generation, independent of candidate pagination. */
+#red_director_window .red-pool-scene:not([hidden]) {
+    display:block; margin:16px 0; padding:14px 16px; border-radius:10px;
+    background:var(--veil); border:1px solid var(--hair); color:var(--red-ink);
+    container-type:inline-size;
+}
+#red_director_window .red-scene-heading {
+    display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:6px;
+    padding-bottom:10px; border-bottom:1px solid var(--hair);
+}
+#red_director_window .red-scene-heading strong {color:var(--red-gold);font:600 17px var(--red-serif);letter-spacing:.06em}
+#red_director_window .red-pool-scene :is(dt,small) {color:var(--red-muted);font-size:13px}
+#red_director_window .red-pool-scene dl {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 18px;margin:12px 0 0}
+#red_director_window .red-pool-scene dl>div:nth-child(n+3) {grid-column:1/-1}
+#red_director_window .red-pool-scene dd {margin:3px 0 0;line-height:1.5;overflow-wrap:anywhere;font-size:16px}
+@container (max-width:310px) {
+    #red_director_window .red-pool-scene dl {grid-template-columns:1fr}
+}
+
+#random_event_director_panel .red-writing-style {padding:10px 0 12px;border-top:1px solid var(--hair,var(--red-line))}
+#random_event_director_panel .red-writing-style label {display:flex;align-items:center;justify-content:space-between;gap:12px}
+#random_event_director_panel .red-writing-style select {width:52%;margin:0}
+#random_event_director_panel .red-writing-style p {font-size:13px;line-height:1.6;color:var(--red-muted);margin:6px 0 0}

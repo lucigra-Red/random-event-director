@@ -1,9 +1,10 @@
 import { durationGuide } from './major-events.js';
 import { activePreset, DEFAULT_PRESET, MEDIUM_PRESET } from './presets.js';
 import { finishTwilight } from './twilight-writing.js';
+import { poolInspiration } from './inspiration.js';
 
 // One decision per generated batch. Nothing is sampled when a candidate is drawn.
-export function crisisRule(messages, state, rng, existing = [], avoid) {
+export function crisisRule(messages, state, rng, existing = [], avoid, count = state.targetCount) {
     if (avoid) messages.push({ role: 'user', content: [
         '【玩家本次剧情偏好】',
         '玩家主动放弃了以下事件：' + avoid.title + '｜' + (avoid.core || avoid.content),
@@ -17,8 +18,10 @@ export function crisisRule(messages, state, rng, existing = [], avoid) {
     const eligible = enabled && rng(100) < chance;
     const canon = enabled && state.storyMode && (state.doupoChoice === 'on' || state.storyIndex?.storyMode === 'structured');
     const rule = { eligible, canon };
-    if (finishTwilight(messages, state, rule)) return rule;
+    const ideas = poolInspiration(messages, state, preset.id, count, eligible);
+    if (finishTwilight(messages, state, rule, ideas)) return rule;
     const rules = [
+        ...(ideas ? [ideas] : []),
         durationGuide(state),
         '每项增加布尔字段 danger，默认 false。普通争吵、尴尬、可弥补的失败和一般阻力不算危机。',
         eligible ? '本池允许但不要求生成一项重大危机。完全安全或缺少前因时不要制造危机。'

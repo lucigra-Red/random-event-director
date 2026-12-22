@@ -73,9 +73,16 @@ for (const mode of ['story', 'doupo', 'major', 'chain']) for (const ending of ['
         assert.ok(!current());
     });
 }
-test('刷新恢复遗漏的完整楼层，暂停和重放不计数', () => {
+test('进卡不读正文，下一次正常生成补计遗漏楼层，暂停和重放不计数', () => {
     const { d, ctx, s, start, reply } = fixture('story', 'smart');
-    start(); ctx.chat.push({ mes: prose, gen_finished: 'ok' }); d.switchChat();
+    start();
+    let reads = 0;
+    ctx.chat.push({ get mes() { reads++; return prose; }, gen_finished: 'ok' });
+    d.switchChat();
+    assert.equal(reads, 0);
+    assert.equal(s.storyEpisode.turns, 0);
+    d.start('normal');
+    assert.ok(reads > 0);
     assert.equal(s.storyEpisode.turns, 1);
     d.switchChat(); assert.equal(s.storyEpisode.turns, 1);
     d.update({ enabled: false }); ctx.chat.push({ mes: yes, gen_finished: 'ok' }); d.update({ enabled: true });
